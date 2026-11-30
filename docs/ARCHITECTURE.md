@@ -32,6 +32,7 @@ adding code. It describes how things are **now**; why they got that way is in
 | Daily job | Vercel Cron (`vercel.json`) | Checks every link, clears old rate-limit counts, empties what's been in the Trash for 30 days |
 | Monitoring | UptimeRobot: **Linkwell – database** → `/api/health` hourly; **Linkwell – website** → `/` every 5 minutes | Emails when the database or the app is down. The database one stays hourly so Neon can sleep |
 | CI | GitHub Actions (`.github/workflows/ci.yml`) | The same `npm run check` and `npm run e2e` as on your computer |
+| Backups | GitHub Actions (`.github/workflows/backup.yml`), Mondays | `npm run backup -- --lock`: the live database, locked with `BACKUP_PASSWORD`, kept 90 days. `npm run unlock-backup` opens one |
 
 ## 2. Folder layout
 

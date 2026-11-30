@@ -22,7 +22,8 @@ live site needs it, in **Vercel → Project → Settings → Environment Variabl
 | Name | Where it's used | Where it comes from | How to renew it |
 |---|---|---|---|
 | `DATABASE_URL` | `.env.local` (your dev database); Vercel (the **production** database) | Neon → project → **Connect** | Neon → **Roles** → reset the password, then update `.env.local` and Vercel, and redeploy |
-| `PROD_DATABASE_URL` | `.env.local` only: production migrations and `npm run backup` | Same as Vercel's `DATABASE_URL` | Together with `DATABASE_URL` above |
+| `PROD_DATABASE_URL` | `.env.local`: production migrations and `npm run backup`; GitHub → Settings → Secrets → **Actions** (the weekly backup) | Same as Vercel's `DATABASE_URL` | Together with `DATABASE_URL` above, in all three places |
+| `BACKUP_PASSWORD` | GitHub → Settings → Secrets → **Actions** (locks the weekly backups); your password manager | Made up, at least 16 characters: `openssl rand -base64 32` | Put a new one in GitHub. Backups made before still need the **old** one, so keep it in the password manager until they've expired (90 days) |
 | `E2E_DATABASE_URL` | `.env.local`; GitHub → Settings → Secrets → **Actions** and → **Dependabot** | Neon → the test branch → **Connect** | Neon → reset the test branch's role password, then update all three places |
 | `BETTER_AUTH_SECRET` | `.env.local`; Vercel | Made up: `openssl rand -base64 32` | Make a new one and put it in Vercel. **Everyone gets signed out** (sessions are signed with it) |
 | `BETTER_AUTH_URL` | `.env.local` (`http://localhost:3000`); Vercel (the live address) | Not a secret | Change it if the site's address changes (and in Google Cloud, below) |
@@ -55,7 +56,27 @@ broke data".
 
 For when the restore window has passed, or the Neon project itself is gone.
 
-**Take one** (once a month, and before anything risky like a big migration):
+**The weekly backups (on GitHub, by themselves).** Every Monday at 05:00 UTC
+the **Weekly backup** job (`.github/workflows/backup.yml`) backs up the live
+database and keeps the file for 90 days. The repo is public, so anyone signed
+in to GitHub can download it: it's **locked with `BACKUP_PASSWORD`** first, and
+without that password it's scrambled data.
+
+- Get one: GitHub → **Actions** → **Weekly backup** → a green run → **Artifacts**
+  → download and unzip it. Then:
+  `npm run unlock-backup -- linkwell-production-<date>.json.locked`
+  asks for the password (without showing it) and saves the normal file next
+  to it, ready for **Restore one** below.
+- Take one right now (before anything risky): the same page → **Run workflow**.
+- **If you lose `BACKUP_PASSWORD`, these backups can't be opened.** Keep it in
+  your password manager.
+- A red run emails you (GitHub → Settings → Notifications → Actions). Usually
+  the database was down or a secret changed.
+- GitHub switches off scheduled jobs in a public repo after **60 days with no
+  commits**. If you take a break, check Actions now and then, and click
+  **Enable workflow** if it asks.
+
+**Take one by hand** (once a month, and before anything risky like a big migration):
 
 ```bash
 npm run backup
@@ -85,7 +106,8 @@ just signs in again) and rate-limit counters.
    `DATABASE_URL` (and `PROD_DATABASE_URL` in `.env.local`) and redeploy.
 
 `npm run backup -- --from test` backs up the test database instead, handy
-for trying all this without touching real data.
+for trying all this without touching real data. `npm run backup -- --lock`
+saves a locked file instead (with `BACKUP_PASSWORD` set), like the weekly job.
 
 ## Shipping a change
 
@@ -262,6 +284,6 @@ curl -i -H "Authorization: Bearer $(grep '^CRON_SECRET=' .env.local | cut -d= -f
 |---|---|
 | Daily, by itself | Vercel Cron calls `/api/cron/check-links` at 06:00 UTC: checks every link, clears old rate-limit counts, and deletes for good what has been in the Trash for more than 30 days |
 | Weekly | Dependabot's pull requests (above) |
-| Monthly | `npm run backup`, and copy the file off your computer |
+| Monthly | Check that last Monday's **Weekly backup** run on GitHub is green. Every few months, unlock one and restore it into an empty Neon branch (the fire drill) |
 | When the look changes | `npm run screenshots` retakes the landing page's pictures; commit them |
 | Yearly | Check that every account still has two-factor sign-in, and that you can still sign in to GitHub, Vercel, Neon, Google Cloud and UptimeRobot |

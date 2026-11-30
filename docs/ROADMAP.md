@@ -707,9 +707,10 @@ Choices made while building it (2026-11-18):
 - [ ] Claude: update `MAINTENANCE.md` ("Where everything lives", "Secrets")
 
 **3. Automatic backups:**
-- [ ] Claude: a weekly GitHub job that runs the backup and keeps the file for 90 days. **The repo is public**, so the job locks the file with a password before saving it, and anyone else who downloads it sees only scrambled data
-- [ ] Claude: `npm run unlock-backup` to turn a locked backup back into the normal file that `npm run restore` reads
-- [ ] You: add two GitHub secrets: `BACKUP_PASSWORD` (a long password kept in your password manager; without it, the backups can't be opened) and `PRODUCTION_DATABASE_URL` (read access is enough)
+- [x] Claude: a weekly GitHub job (`.github/workflows/backup.yml`, Mondays 05:00 UTC, plus a **Run workflow** button) that runs the backup and keeps the file for 90 days. **The repo is public**, so `npm run backup -- --lock` locks the file with a password (scrypt + AES-256-GCM, `scripts/lock-lib.mjs`) and the readable file never exists on GitHub. Its log leaves out the row counts, since GitHub's logs are public too (2026-11-30)
+- [x] Claude: `npm run unlock-backup` turns a locked backup back into the normal file that `npm run restore` reads; it asks for the password without showing it, and `restore` refuses a locked file with a pointer to it (2026-11-30)
+- [ ] You: add two GitHub secrets under **Settings → Secrets and variables → Actions**: `BACKUP_PASSWORD` (`openssl rand -base64 32`, kept in your password manager; without it, the backups can't be opened) and `PROD_DATABASE_URL` (the same as Vercel's `DATABASE_URL`)
+- [ ] You: after merging, once Neon answers again: Actions → **Weekly backup** → **Run workflow**, and check it's green
 - [ ] Together: the restore fire drill, unlocking the newest weekly backup and restoring it into an empty Neon branch
 
 **4. Spending less of the free allowance:**

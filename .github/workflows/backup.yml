@@ -1,0 +1,41 @@
+# A locked backup of the live database every Monday, kept on GitHub for 90
+# days. The repo is public and anyone signed in to GitHub can download a run's
+# files, so the backup is locked with BACKUP_PASSWORD before it's saved, and
+# the readable file never exists here. To get one back: MAINTENANCE.md →
+# Backups → "The weekly backups".
+name: Weekly backup
+
+on:
+  schedule:
+    # Mondays 05:00 UTC, an hour before the daily link check.
+    - cron: "0 5 * * 1"
+  # Also a "Run workflow" button (Actions → Weekly backup), for before
+  # anything risky.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: Back up the live database
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run backup -- --lock
+        env:
+          # Set both in GitHub: Settings → Secrets and variables → Actions.
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linkwell-backup-${{ github.run_number }}
+          path: backups/*.locked
+          if-no-files-found: error
+          retention-days: 90
