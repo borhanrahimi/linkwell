@@ -12,7 +12,7 @@ secrets exist, and what to do when something breaks. Never write a secret's
 | Live site | Vercel: https://linkwell-dypu.vercel.app | Deploys every push to `main`; runs the daily link check (`vercel.json`) |
 | Database | Neon: the production database, plus a dev database and a test branch | Users, folders and links |
 | Sign-in | Google Cloud Console: the OAuth client for Linkwell | "Sign in with Google" |
-| Uptime | UptimeRobot: the `Linkwell` monitor on `/api/health` | Emails you when the site or database is down |
+| Uptime | UptimeRobot: two monitors, **Linkwell – database** (`/api/health`, every hour) and **Linkwell – website** (the home page, every 5 minutes) | Emails you when the database or the site is down |
 
 ## Secrets
 
@@ -191,13 +191,32 @@ Neon, so they vary a little between runs.
 
 ## When the uptime monitor emails you
 
-UptimeRobot opens `/api/health` every 5 minutes. It answers `{"status":"ok"}`
-when the app runs **and** reaches the database.
+UptimeRobot has two monitors:
+
+| Monitor | Opens | How often | Red means |
+|---|---|---|---|
+| **Linkwell – database** | https://linkwell-dypu.vercel.app/api/health | Every hour | The database doesn't answer (or the app is down) |
+| **Linkwell – website** | https://linkwell-dypu.vercel.app | Every 5 minutes | The app itself is down |
+
+`/api/health` answers `{"status":"ok"}` when the app runs **and** reaches the
+database. It asks the database a question, and Neon only lets a database sleep
+after 5 minutes of no questions, so **keep the database monitor at an hour**:
+at 5 minutes it kept the database awake all day and used up the free plan
+(2026-11-19). The home page doesn't touch the database for visitors who aren't
+signed in, so the website monitor can check often for free.
+
+**Database red, website green:** the database is the problem. Go straight to
+Neon (step 1). **Both red:** start with Vercel (step 2).
 
 1. Open https://linkwell-dypu.vercel.app/api/health yourself.
    - `{"status":"down"}` (503): the app runs but **the database doesn't answer**.
      Check Neon: is the project suspended, over its free limits, or is Neon
      itself having trouble (status.neon.tech)? Did `DATABASE_URL` in Vercel change?
+   - **Over the free limits** looks like this: Vercel → **Logs** show errors with
+     *"Your account or project has exceeded the quota"* (HTTP 402). Neon console →
+     **Usage** shows which limit ran out and when it resets. Nothing is lost;
+     the database answers again after the reset. Until then, see the roadmap
+     (v2.5.1 "Staying up for free") for moving to a new free project.
    - No answer, or a Vercel error page: **the app is down**. Go to step 2.
 2. Vercel → the project → **Deployments**. Did a deployment just go out?
    - If the trouble started with it: open the last good deployment → **⋯** →
