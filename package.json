@@ -13,7 +13,8 @@
     "screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts",
     "measure": "SCALE=1 playwright test e2e/scale.spec.ts --reporter=list",
     "backup": "node scripts/backup.mjs",
-    "restore": "node scripts/restore.mjs"
+    "restore": "node scripts/restore.mjs",
+    "unlock-backup": "node scripts/unlock-backup.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",

@@ -698,7 +698,7 @@ Choices made while building it (2026-11-18):
 - [ ] The moment the database answers again: `npm run backup`, then **remove the `if: false` line** from `.github/workflows/ci.yml` and push, so the browser tests run again
 
 **1. Let the database sleep:**
-- [ ] You: UptimeRobot → the `Linkwell` monitor → interval from **5 minutes to 60 minutes** (free, no code)
+- [x] You: UptimeRobot → the database monitor → interval from **5 minutes to 60 minutes** (free, no code). Done 2026-11-30, and the two monitors renamed **Linkwell – database** (`/api/health`, hourly) and **Linkwell – website** (the home page, every 5 minutes, doesn't touch the database)
 - [ ] Claude: `/api/health` checks the database at most once an hour and reuses that answer in between, so the monitor can't keep it awake even at 5 minutes. The app itself is still checked every time
 
 **2. More databases (one free Neon project each):**
@@ -707,14 +707,15 @@ Choices made while building it (2026-11-18):
 - [ ] Claude: update `MAINTENANCE.md` ("Where everything lives", "Secrets")
 
 **3. Automatic backups:**
-- [ ] Claude: a weekly GitHub job that runs the backup and keeps the file for 90 days. **The repo is public**, so the job locks the file with a password before saving it, and anyone else who downloads it sees only scrambled data
-- [ ] Claude: `npm run unlock-backup` to turn a locked backup back into the normal file that `npm run restore` reads
-- [ ] You: add two GitHub secrets: `BACKUP_PASSWORD` (a long password kept in your password manager; without it, the backups can't be opened) and `PRODUCTION_DATABASE_URL` (read access is enough)
+- [x] Claude: a weekly GitHub job (`.github/workflows/backup.yml`, Mondays 05:00 UTC, plus a **Run workflow** button) that runs the backup and keeps the file for 90 days. **The repo is public**, so `npm run backup -- --lock` locks the file with a password (scrypt + AES-256-GCM, `scripts/lock-lib.mjs`) and the readable file never exists on GitHub. Its log leaves out the row counts, since GitHub's logs are public too (2026-11-30)
+- [x] Claude: `npm run unlock-backup` turns a locked backup back into the normal file that `npm run restore` reads; it asks for the password without showing it, and `restore` refuses a locked file with a pointer to it (2026-11-30)
+- [ ] You: add two GitHub secrets under **Settings → Secrets and variables → Actions**: `BACKUP_PASSWORD` (`openssl rand -base64 32`, kept in your password manager; without it, the backups can't be opened) and `PROD_DATABASE_URL` (the same as Vercel's `DATABASE_URL`)
+- [ ] You: after merging, once Neon answers again: Actions → **Weekly backup** → **Run workflow**, and check it's green
 - [ ] Together: the restore fire drill, unlocking the newest weekly backup and restoring it into an empty Neon branch
 
 **4. Spending less of the free allowance:**
 - [ ] Claude: a warning on `npm run measure` (in `MAINTENANCE.md` and when it starts): 10,000 links use a big piece of the month's allowance, so run it only on the tests project, and only with a reason
-- [ ] Claude: `MAINTENANCE.md` → "When the uptime monitor emails you" gets this outage: how to spot the 402, and what to do
+- [x] Claude: `MAINTENANCE.md` → "When the uptime monitor emails you" gets this outage: how to spot the 402, and what to do (2026-11-30, along with both monitors)
 
 **Later, only if it happens again:** a spare free database at a second company, filled from the weekly backup, so the live site can switch to it in Vercel. It needs a code change (today's database connection only works with Neon), so it isn't worth it unless 1–3 aren't enough.
 

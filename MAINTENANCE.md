@@ -12,7 +12,7 @@ secrets exist, and what to do when something breaks. Never write a secret's
 | Live site | Vercel: https://linkwell-dypu.vercel.app | Deploys every push to `main`; runs the daily link check (`vercel.json`) |
 | Database | Neon: the production database, plus a dev database and a test branch | Users, folders and links |
 | Sign-in | Google Cloud Console: the OAuth client for Linkwell | "Sign in with Google" |
-| Uptime | UptimeRobot: the `Linkwell` monitor on `/api/health` | Emails you when the site or database is down |
+| Uptime | UptimeRobot: two monitors, **Linkwell – database** (`/api/health`, every hour) and **Linkwell – website** (the home page, every 5 minutes) | Emails you when the database or the site is down |
 
 ## Secrets
 
@@ -22,7 +22,8 @@ live site needs it, in **Vercel → Project → Settings → Environment Variabl
 | Name | Where it's used | Where it comes from | How to renew it |
 |---|---|---|---|
 | `DATABASE_URL` | `.env.local` (your dev database); Vercel (the **production** database) | Neon → project → **Connect** | Neon → **Roles** → reset the password, then update `.env.local` and Vercel, and redeploy |
-| `PROD_DATABASE_URL` | `.env.local` only: production migrations and `npm run backup` | Same as Vercel's `DATABASE_URL` | Together with `DATABASE_URL` above |
+| `PROD_DATABASE_URL` | `.env.local`: production migrations and `npm run backup`; GitHub → Settings → Secrets → **Actions** (the weekly backup) | Same as Vercel's `DATABASE_URL` | Together with `DATABASE_URL` above, in all three places |
+| `BACKUP_PASSWORD` | GitHub → Settings → Secrets → **Actions** (locks the weekly backups); your password manager | Made up, at least 16 characters: `openssl rand -base64 32` | Put a new one in GitHub. Backups made before still need the **old** one, so keep it in the password manager until they've expired (90 days) |
 | `E2E_DATABASE_URL` | `.env.local`; GitHub → Settings → Secrets → **Actions** and → **Dependabot** | Neon → the test branch → **Connect** | Neon → reset the test branch's role password, then update all three places |
 | `BETTER_AUTH_SECRET` | `.env.local`; Vercel | Made up: `openssl rand -base64 32` | Make a new one and put it in Vercel. **Everyone gets signed out** (sessions are signed with it) |
 | `BETTER_AUTH_URL` | `.env.local` (`http://localhost:3000`); Vercel (the live address) | Not a secret | Change it if the site's address changes (and in Google Cloud, below) |
@@ -55,7 +56,27 @@ broke data".
 
 For when the restore window has passed, or the Neon project itself is gone.
 
-**Take one** (once a month, and before anything risky like a big migration):
+**The weekly backups (on GitHub, by themselves).** Every Monday at 05:00 UTC
+the **Weekly backup** job (`.github/workflows/backup.yml`) backs up the live
+database and keeps the file for 90 days. The repo is public, so anyone signed
+in to GitHub can download it: it's **locked with `BACKUP_PASSWORD`** first, and
+without that password it's scrambled data.
+
+- Get one: GitHub → **Actions** → **Weekly backup** → a green run → **Artifacts**
+  → download and unzip it. Then:
+  `npm run unlock-backup -- linkwell-production-<date>.json.locked`
+  asks for the password (without showing it) and saves the normal file next
+  to it, ready for **Restore one** below.
+- Take one right now (before anything risky): the same page → **Run workflow**.
+- **If you lose `BACKUP_PASSWORD`, these backups can't be opened.** Keep it in
+  your password manager.
+- A red run emails you (GitHub → Settings → Notifications → Actions). Usually
+  the database was down or a secret changed.
+- GitHub switches off scheduled jobs in a public repo after **60 days with no
+  commits**. If you take a break, check Actions now and then, and click
+  **Enable workflow** if it asks.
+
+**Take one by hand** (once a month, and before anything risky like a big migration):
 
 ```bash
 npm run backup
@@ -85,7 +106,8 @@ just signs in again) and rate-limit counters.
    `DATABASE_URL` (and `PROD_DATABASE_URL` in `.env.local`) and redeploy.
 
 `npm run backup -- --from test` backs up the test database instead, handy
-for trying all this without touching real data.
+for trying all this without touching real data. `npm run backup -- --lock`
+saves a locked file instead (with `BACKUP_PASSWORD` set), like the weekly job.
 
 ## Shipping a change
 
@@ -191,13 +213,32 @@ Neon, so they vary a little between runs.
 
 ## When the uptime monitor emails you
 
-UptimeRobot opens `/api/health` every 5 minutes. It answers `{"status":"ok"}`
-when the app runs **and** reaches the database.
+UptimeRobot has two monitors:
+
+| Monitor | Opens | How often | Red means |
+|---|---|---|---|
+| **Linkwell – database** | https://linkwell-dypu.vercel.app/api/health | Every hour | The database doesn't answer (or the app is down) |
+| **Linkwell – website** | https://linkwell-dypu.vercel.app | Every 5 minutes | The app itself is down |
+
+`/api/health` answers `{"status":"ok"}` when the app runs **and** reaches the
+database. It asks the database a question, and Neon only lets a database sleep
+after 5 minutes of no questions, so **keep the database monitor at an hour**:
+at 5 minutes it kept the database awake all day and used up the free plan
+(2026-11-19). The home page doesn't touch the database for visitors who aren't
+signed in, so the website monitor can check often for free.
+
+**Database red, website green:** the database is the problem. Go straight to
+Neon (step 1). **Both red:** start with Vercel (step 2).
 
 1. Open https://linkwell-dypu.vercel.app/api/health yourself.
    - `{"status":"down"}` (503): the app runs but **the database doesn't answer**.
      Check Neon: is the project suspended, over its free limits, or is Neon
      itself having trouble (status.neon.tech)? Did `DATABASE_URL` in Vercel change?
+   - **Over the free limits** looks like this: Vercel → **Logs** show errors with
+     *"Your account or project has exceeded the quota"* (HTTP 402). Neon console →
+     **Usage** shows which limit ran out and when it resets. Nothing is lost;
+     the database answers again after the reset. Until then, see the roadmap
+     (v2.5.1 "Staying up for free") for moving to a new free project.
    - No answer, or a Vercel error page: **the app is down**. Go to step 2.
 2. Vercel → the project → **Deployments**. Did a deployment just go out?
    - If the trouble started with it: open the last good deployment → **⋯** →
@@ -243,6 +284,6 @@ curl -i -H "Authorization: Bearer $(grep '^CRON_SECRET=' .env.local | cut -d= -f
 |---|---|
 | Daily, by itself | Vercel Cron calls `/api/cron/check-links` at 06:00 UTC: checks every link, clears old rate-limit counts, and deletes for good what has been in the Trash for more than 30 days |
 | Weekly | Dependabot's pull requests (above) |
-| Monthly | `npm run backup`, and copy the file off your computer |
+| Monthly | Check that last Monday's **Weekly backup** run on GitHub is green. Every few months, unlock one and restore it into an empty Neon branch (the fire drill) |
 | When the look changes | `npm run screenshots` retakes the landing page's pictures; commit them |
 | Yearly | Check that every account still has two-factor sign-in, and that you can still sign in to GitHub, Vercel, Neon, Google Cloud and UptimeRobot |

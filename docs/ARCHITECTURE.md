@@ -17,7 +17,8 @@ adding code. It describes how things are **now**; why they got that way is in
                    └────────▲──────────────────────────▲────────────────────┘
                             │                          │
              Google sign-in (Better Auth)     Vercel Cron, daily ──► /api/cron/check-links
-                                              UptimeRobot, 5 min ──► /api/health
+                                              UptimeRobot, hourly ──► /api/health
+                                              UptimeRobot, 5 min ───► /  (home page)
 
   GitHub: every pull request runs the Checks (types, lint, unit + browser tests);
   main is protected; merging deploys to Vercel. Dependabot opens updates weekly.
@@ -29,8 +30,9 @@ adding code. It describes how things are **now**; why they got that way is in
 | Database | Neon Postgres, via Drizzle | Users, links, folders, rate limits. Three branches: production, dev, test |
 | Sign-in | Better Auth + Google | Sessions in Postgres, signed with `BETTER_AUTH_SECRET` |
 | Daily job | Vercel Cron (`vercel.json`) | Checks every link, clears old rate-limit counts, empties what's been in the Trash for 30 days |
-| Monitoring | UptimeRobot → `/api/health` | Emails when the app or database is down |
+| Monitoring | UptimeRobot: **Linkwell – database** → `/api/health` hourly; **Linkwell – website** → `/` every 5 minutes | Emails when the database or the app is down. The database one stays hourly so Neon can sleep |
 | CI | GitHub Actions (`.github/workflows/ci.yml`) | The same `npm run check` and `npm run e2e` as on your computer |
+| Backups | GitHub Actions (`.github/workflows/backup.yml`), Mondays | `npm run backup -- --lock`: the live database, locked with `BACKUP_PASSWORD`, kept 90 days. `npm run unlock-backup` opens one |
 
 ## 2. Folder layout
 
