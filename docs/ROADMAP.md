@@ -10,23 +10,16 @@ Each milestone is small enough to finish and ship on its own. The **"You'll lear
 
 ---
 
-## 📌 Next time (updated 2026-11-19)
+## 📌 Next time (updated 2026-12-15)
 
-**⚠️ The live site is down (since 2026-11-19).** Neon's free allowance ran out, so the database refuses every query: nobody can sign in, and the browser tests fail. The demo (`/demo`) still works. **Start with v2.5.1 "Staying up for free"** (below v2.5): its "Right now" list gets the site back, and the rest stops it happening again, all free.
+**Where we are:** the live site is back up (since 2026-12-02) and the weekly encrypted backup runs green every Monday. v2.5 Ready for 10,000 links is live (pull request #25). v2.5.1 Staying up for free is almost done: local dev and every browser test now use their own free Neon project, **Linkwell tests**, so testing can't use up the live site's allowance again. Linkwell is now MIT licensed (`LICENSE`). **Next: v2.6 A private vault**, starting with one decision (opt-in or everyone).
 
-**Where we are:** v2.4 Drag and drop is **live** (pull request #22). **v2.5 Ready for 10,000 links** is committed on the branch `ready-for-10000-links` and pushed. Its browser tests failed only because of the outage above. After v2.5.1: v2.6 A private vault.
-
-**Shipping v2.5** (it needs migration `0018`: four indexes, no new columns, so it's safe to run before the code):
-- [x] `npm run check` (527 unit tests) and `npm run e2e` (49 browser tests, the whole suite twice in a row) pass
-- [x] Migration `0018` on the test database (2026-11-18)
-- [ ] Migration `0018` on your dev database: `npx drizzle-kit migrate`
-- [ ] Try it: `npm run dev`, then open All links, scroll to the bottom, search, open a folder, and Select → Select all. The demo (`localhost:3000/demo`) should work as before
-- [x] Move the work onto a branch and commit: `git switch -c ready-for-10000-links`, `git add -A`, `git commit`
-- [x] Push (2026-11-19)
-- [ ] Open the pull request, and wait for ✅ (the browser tests need the database back first: see v2.5.1)
-- [ ] **Before merging:** `npm run backup`, then migration `0018` on production (see `MAINTENANCE.md`)
-- [ ] Merge with a normal merge (not "Squash and merge")
-- [ ] Optional: the Next.js build said the installed Next.js has a known security problem, but `npm audit` found nothing. Check for a newer 16.x version (`npm outdated next`), or wait for Dependabot's weekly update
+**Finishing v2.5.1:**
+- [ ] Merge the branch `separate-test-database`, and check the browser tests are green on GitHub again
+- [ ] GitHub → Settings → Secrets and variables → **Dependabot** → `E2E_DATABASE_URL`: the same Linkwell tests string (so Dependabot's pull requests are tested too)
+- [ ] Once they're green: delete the old `e2e` and `dev` branches inside the **live** Neon project (never its default branch). They now go unused, and they share the live allowance
+- [ ] Together: the restore fire drill (unlock the newest weekly backup, restore it into an empty Neon branch)
+- [ ] Optional, recommended: renew the secrets that were pasted into a chat on 2026-12-15 (live database password, Google client secret, `BETTER_AUTH_SECRET`, `CRON_SECRET`); how is in `MAINTENANCE.md` → "Secrets"
 
 **Lesson from v2.1–v2.3:** pull request #16 was merged before production had migrations `0014`–`0016`, so the signed-in page broke until they were run. Always back up and migrate production **before** merging code that needs new columns.
 
@@ -680,7 +673,7 @@ Choices made while building it (2026-11-18):
 
 **You'll learn:** measuring before optimising, database indexes, `EXPLAIN` in SQL, pagination, infinite scrolling, and full-text search.
 
-## 🔜 v2.5.1: Staying up for free 🛟 (planned 2026-11-19)
+## 🔜 v2.5.1: Staying up for free 🛟 (almost done, 2026-12-15)
 
 **What happened:** on 2026-11-19 the live site went down (`/api/health` said `"down"`, nobody could sign in) and every browser test failed at "create the test user". The code was fine: Neon refused every query with *"Your account or project has exceeded the quota"* (HTTP 402). Linkwell is on Neon's free plan, and it ran out of its monthly allowance.
 
@@ -692,29 +685,29 @@ Choices made while building it (2026-11-18):
 **The rule for this milestone: it all stays free.** No paid plans.
 
 **Right now (you):**
-- [ ] Neon console → **Usage**: which limit ran out (compute hours or data transfer), for one project or the whole account, and the date it resets
-- [ ] Either wait for the reset (nothing lost), or, if only one project ran out, move the live site to a new free project from the 2026-10-21 backup (steps in `MAINTENANCE.md` → "Restore one"; links saved after 2026-10-21 are copied over once the old project answers again)
-- [x] Browser tests paused on GitHub (`if: false` on the `e2e` job in `.github/workflows/ci.yml`, 2026-11-19), so the failures stop and pull requests can still be merged
-- [ ] The moment the database answers again: `npm run backup`, then **remove the `if: false` line** from `.github/workflows/ci.yml` and push, so the browser tests run again
+- [x] Neon console → **Usage**: which limit ran out (compute hours or data transfer), for one project or the whole account, and the date it resets (waited: the allowance reset and the site came back on 2026-12-02)
+- [x] Either wait for the reset (nothing lost), or, if only one project ran out, move the live site to a new free project from the 2026-10-21 backup (steps in `MAINTENANCE.md` → "Restore one"; links saved after 2026-10-21 are copied over once the old project answers again)
+- [x] Browser tests paused on GitHub (`if: false` on the `e2e` job in `.github/workflows/ci.yml`, 2026-11-19), so the failures stop and pull requests can still be merged. Turned back on 2026-12-15
+- [x] The moment the database answers again: `npm run backup` (2026-12-02), then **remove the `if: false` line** from `.github/workflows/ci.yml` (2026-12-15, now against the Linkwell tests project)
 
 **1. Let the database sleep:**
 - [x] You: UptimeRobot → the database monitor → interval from **5 minutes to 60 minutes** (free, no code). Done 2026-11-30, and the two monitors renamed **Linkwell – database** (`/api/health`, hourly) and **Linkwell – website** (the home page, every 5 minutes, doesn't touch the database)
-- [ ] Claude: `/api/health` checks the database at most once an hour and reuses that answer in between, so the monitor can't keep it awake even at 5 minutes. The app itself is still checked every time
+- [x] ~~Claude: `/api/health` checks the database at most once an hour and reuses that answer in between, so the monitor can't keep it awake even at 5 minutes. The app itself is still checked every time~~ Skipped on purpose (2026-11-30): with the monitor hourly it adds little, and a serverless function's memory doesn't last between checks
 
 **2. More databases (one free Neon project each):**
-- [ ] You: create a second free Neon project, **Linkwell tests**, for the browser tests, GitHub's runs and `npm run dev`. The live site keeps its project to itself
-- [ ] You: run the migrations on it (`npx drizzle-kit migrate`), then put its connection string in `.env.local` (`E2E_DATABASE_URL` and the dev `DATABASE_URL`) and in GitHub's `E2E_DATABASE_URL` secret. Never paste it into the chat
-- [ ] Claude: update `MAINTENANCE.md` ("Where everything lives", "Secrets")
+- [x] You: create a second free Neon project, **Linkwell tests**, for the browser tests, GitHub's runs and `npm run dev`. The live site keeps its project to itself
+- [x] You: run the migrations on it (`npx drizzle-kit migrate`), then put its connection string in `.env.local` (`E2E_DATABASE_URL` and the dev `DATABASE_URL`) and in GitHub's `E2E_DATABASE_URL` secret. Never paste it into the chat
+- [x] Claude: update `MAINTENANCE.md` ("Where everything lives", "Secrets", migrations, setup) (2026-12-15: 19 migrations, 7 tables on Linkwell tests)
 
 **3. Automatic backups:**
 - [x] Claude: a weekly GitHub job (`.github/workflows/backup.yml`, Mondays 05:00 UTC, plus a **Run workflow** button) that runs the backup and keeps the file for 90 days. **The repo is public**, so `npm run backup -- --lock` locks the file with a password (scrypt + AES-256-GCM, `scripts/lock-lib.mjs`) and the readable file never exists on GitHub. Its log leaves out the row counts, since GitHub's logs are public too (2026-11-30)
 - [x] Claude: `npm run unlock-backup` turns a locked backup back into the normal file that `npm run restore` reads; it asks for the password without showing it, and `restore` refuses a locked file with a pointer to it (2026-11-30)
-- [ ] You: add two GitHub secrets under **Settings → Secrets and variables → Actions**: `BACKUP_PASSWORD` (`openssl rand -base64 32`, kept in your password manager; without it, the backups can't be opened) and `PROD_DATABASE_URL` (the same as Vercel's `DATABASE_URL`)
-- [ ] You: after merging, once Neon answers again: Actions → **Weekly backup** → **Run workflow**, and check it's green
+- [x] You: add two GitHub secrets under **Settings → Secrets and variables → Actions**: `BACKUP_PASSWORD` (`openssl rand -base64 32`, kept in your password manager; without it, the backups can't be opened) and `PROD_DATABASE_URL` (the same as Vercel's `DATABASE_URL`)
+- [x] You: after merging, once Neon answers again: Actions → **Weekly backup** → **Run workflow**, and check it's green (green on 2026-12-07 and 2026-12-14)
 - [ ] Together: the restore fire drill, unlocking the newest weekly backup and restoring it into an empty Neon branch
 
 **4. Spending less of the free allowance:**
-- [ ] Claude: a warning on `npm run measure` (in `MAINTENANCE.md` and when it starts): 10,000 links use a big piece of the month's allowance, so run it only on the tests project, and only with a reason
+- [x] Claude: a warning on `npm run measure` (in `MAINTENANCE.md` and when it starts): 10,000 links use a big piece of the month's allowance, so run it only on the tests project, and only with a reason
 - [x] Claude: `MAINTENANCE.md` → "When the uptime monitor emails you" gets this outage: how to spot the 402, and what to do (2026-11-30, along with both monitors)
 
 **Later, only if it happens again:** a spare free database at a second company, filled from the weekly backup, so the live site can switch to it in Vercel. It needs a code change (today's database connection only works with Neon), so it isn't worth it unless 1–3 aren't enough.

@@ -14,6 +14,13 @@ import { expect, test } from "./fixtures";
 // The numbers are printed, and saved in test-results/scale-<SCALE_LABEL>.json
 // until the next test run clears that folder: copy them into the roadmap.
 test.skip(!process.env.SCALE, "Run with npm run measure");
+if (process.env.SCALE) {
+  console.warn(
+    "\n⚠️  npm run measure uses a big piece of Neon's free monthly allowance.\n" +
+      "   Run it only with a reason, and only on the Linkwell tests project\n" +
+      "   (E2E_DATABASE_URL), never the live one. Press Ctrl+C to stop.\n",
+  );
+}
 test.describe.configure({ mode: "serial" });
 test.setTimeout(300_000);
 

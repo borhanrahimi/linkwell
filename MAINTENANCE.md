@@ -10,7 +10,7 @@ secrets exist, and what to do when something breaks. Never write a secret's
 |---|---|---|
 | Code | GitHub: `borhanrahimi/linkwell` | Every change goes through the **Checks** (`.github/workflows/ci.yml`); Dependabot opens update pull requests every Monday |
 | Live site | Vercel: https://linkwell-dypu.vercel.app | Deploys every push to `main`; runs the daily link check (`vercel.json`) |
-| Database | Neon: the production database, plus a dev database and a test branch | Users, folders and links |
+| Database | Neon, two free projects: the **live** project (production only), and **Linkwell tests** (local dev and every browser test, on your computer and on GitHub) | Users, folders and links. Each free project has its own monthly allowance, so testing can't take the live site down |
 | Sign-in | Google Cloud Console: the OAuth client for Linkwell | "Sign in with Google" |
 | Uptime | UptimeRobot: two monitors, **Linkwell – database** (`/api/health`, every hour) and **Linkwell – website** (the home page, every 5 minutes) | Emails you when the database or the site is down |
 
@@ -21,10 +21,10 @@ live site needs it, in **Vercel → Project → Settings → Environment Variabl
 
 | Name | Where it's used | Where it comes from | How to renew it |
 |---|---|---|---|
-| `DATABASE_URL` | `.env.local` (your dev database); Vercel (the **production** database) | Neon → project → **Connect** | Neon → **Roles** → reset the password, then update `.env.local` and Vercel, and redeploy |
+| `DATABASE_URL` | `.env.local` (the **Linkwell tests** project, same as `E2E_DATABASE_URL`); Vercel (the **live** project) | Neon → project → **Connect** | Neon → **Roles** → reset the password, then update `.env.local` and Vercel, and redeploy |
 | `PROD_DATABASE_URL` | `.env.local`: production migrations and `npm run backup`; GitHub → Settings → Secrets → **Actions** (the weekly backup) | Same as Vercel's `DATABASE_URL` | Together with `DATABASE_URL` above, in all three places |
 | `BACKUP_PASSWORD` | GitHub → Settings → Secrets → **Actions** (locks the weekly backups); your password manager | Made up, at least 16 characters: `openssl rand -base64 32` | Put a new one in GitHub. Backups made before still need the **old** one, so keep it in the password manager until they've expired (90 days) |
-| `E2E_DATABASE_URL` | `.env.local`; GitHub → Settings → Secrets → **Actions** and → **Dependabot** | Neon → the test branch → **Connect** | Neon → reset the test branch's role password, then update all three places |
+| `E2E_DATABASE_URL` | `.env.local`; GitHub → Settings → Secrets → **Actions** and → **Dependabot** | Neon → **Linkwell tests** → **Connect** | Neon → Linkwell tests → reset the role password, then update `.env.local` (both lines) and both GitHub secrets |
 | `BETTER_AUTH_SECRET` | `.env.local`; Vercel | Made up: `openssl rand -base64 32` | Make a new one and put it in Vercel. **Everyone gets signed out** (sessions are signed with it) |
 | `BETTER_AUTH_URL` | `.env.local` (`http://localhost:3000`); Vercel (the live address) | Not a secret | Change it if the site's address changes (and in Google Cloud, below) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `.env.local`; Vercel | Google Cloud Console → **APIs & Services → Credentials** → Linkwell's OAuth client | Add a new client secret there, put it in Vercel and `.env.local`, redeploy, then delete the old one |
@@ -183,10 +183,9 @@ npm run check && npm run e2e
 The tables are defined in `db/schema.ts` (and `db/auth-schema.ts`).
 
 1. Change the schema, then make a migration: `npx drizzle-kit generate --name what-changed`
-2. Apply it to your dev database: `npx drizzle-kit migrate`
-3. And to the test database, for the browser tests:
-   `DATABASE_URL="$(grep '^E2E_DATABASE_URL=' .env.local | cut -d= -f2-)" npx drizzle-kit migrate`
-4. **Before merging** the code that needs it, back up and migrate production:
+2. Apply it to the **Linkwell tests** project (local dev and the browser tests
+   share it): `npx drizzle-kit migrate`
+3. **Before merging** the code that needs it, back up and migrate production:
    ```bash
    npm run backup
    DATABASE_URL="$(grep '^PROD_DATABASE_URL=' .env.local | cut -d= -f2-)" npx drizzle-kit migrate
@@ -210,6 +209,11 @@ It only uses the test database and deletes the account afterwards. Run it
 after a change that could make big collections slower, and compare with the
 numbers in the roadmap (v2.5). Times include the trip from your computer to
 Neon, so they vary a little between runs.
+
+**⚠️ It's expensive.** One run uses a big piece of the free monthly allowance
+(the 2026-11-18 runs helped take the live site down, see the roadmap's
+v2.5.1). Run it only with a reason, and only while `E2E_DATABASE_URL` points to
+the **Linkwell tests** project; it prints the same warning when it starts.
 
 ## When the uptime monitor emails you
 
@@ -258,10 +262,10 @@ For a new computer, or rebuilding everything after losing an account.
 **On your computer** (Node.js 22.12 or newer):
 
 1. `npm install`
-2. Neon: a project with three branches (production, `dev`, `e2e`; auto-delete: never). Put their connection strings in `.env.local`, **without quotes**: `DATABASE_URL` (dev), `E2E_DATABASE_URL`, `PROD_DATABASE_URL`.
+2. Neon: two free projects, the **live** one and **Linkwell tests** (one allowance each). Put their connection strings in `.env.local`, **without quotes**: `PROD_DATABASE_URL` (live), and `DATABASE_URL` and `E2E_DATABASE_URL` (both Linkwell tests).
 3. Google Cloud Console → **APIs & Services → Credentials** → OAuth client ID (Web application). Authorized redirect URIs: `http://localhost:3000/api/auth/callback/google` and `https://linkwell-dypu.vercel.app/api/auth/callback/google`. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env.local`.
 4. Also in `.env.local`: `BETTER_AUTH_URL=http://localhost:3000`, and `BETTER_AUTH_SECRET` and `CRON_SECRET` from `openssl rand -base64 32`.
-5. Create the tables on each branch: `npx drizzle-kit migrate` (dev), then the same with `DATABASE_URL` set to the test and production strings ([Database changes](#database-changes-migrations)).
+5. Create the tables: `npx drizzle-kit migrate` (Linkwell tests), then the same with `DATABASE_URL` set to the production string ([Database changes](#database-changes-migrations)).
 6. `npm run dev`, then `npm run check` and `npm run e2e`.
 
 **On Vercel** (it deploys every merge to `main`):

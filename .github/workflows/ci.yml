@@ -32,13 +32,11 @@ jobs:
 
   e2e:
     name: Browser tests
-    # Paused 2026-11-19: Neon's free allowance ran out (see ROADMAP v2.5.1).
-    # Remove this line once the database answers again.
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # The test database only (a Neon branch), never the real one. Set it in
+      # The test database only (the free Neon project "Linkwell tests"),
+      # never the live one. Set it in
       # GitHub: Settings → Secrets and variables → Actions (and → Dependabot,
       # so package updates are tested too).
       E2E_DATABASE_URL: ${{ secrets.E2E_DATABASE_URL }}
