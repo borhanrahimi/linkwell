@@ -2,7 +2,8 @@
 // restore.mjs (and the unit tests, with a fake database).
 //
 // Saved: users, their Google sign-in links (which Google account is which
-// user), folders and links. Left out on purpose: sign-in tokens, sessions and
+// user), folders, links and private vaults (v2.6: without its vault row, a
+// user's locked links could never be opened again). Left out on purpose: sign-in tokens, sessions and
 // one-time codes (secrets that expire anyway; everyone just signs in again)
 // and rate-limit counters (temporary).
 
@@ -15,9 +16,14 @@ export const TABLES = {
   user: ["id", "name", "email", "email_verified", "image", "username", "created_at", "updated_at"],
   account: ["id", "account_id", "provider_id", "user_id", "scope", "created_at", "updated_at"],
   // deleted_at: the Trash is backed up too, so a restore keeps it.
-  folders: ["id", "name", "color", "icon", "parent_id", "came_from_folder_id", "user_id", "created_at", "deleted_at", "pinned_at", "position"],
-  links: ["id", "url", "title", "tags", "note", "created_at", "status", "checked_at", "read_at", "folder_id", "came_from_folder_id", "image", "user_id", "deleted_at"],
+  folders: ["id", "name", "color", "icon", "parent_id", "came_from_folder_id", "user_id", "created_at", "deleted_at", "pinned_at", "position", "locked"],
+  links: ["id", "url", "title", "tags", "note", "created_at", "status", "checked_at", "read_at", "folder_id", "came_from_folder_id", "image", "user_id", "deleted_at", "locked"],
+  // Only locked copies of each vault key (lib/vault.ts): nothing readable.
+  vaults: ["user_id", "record", "created_at", "updated_at"],
 };
+
+// Tables newer than some backups: a file without them restores them empty.
+const NEWER_TABLES = ["vaults"];
 
 const quoted = (name) => `"${name}"`;
 
@@ -26,15 +32,17 @@ const FOLDER_LINKS = ["parent_id", "came_from_folder_id"];
 
 // Columns that are newer than some backups, and what they hold when a file
 // doesn't have them (position: v2.4, before that folders kept the order they
-// were made in, which their created_at still gives).
-const MISSING = { folders: { position: 0 } };
+// were made in, which their created_at still gives; locked: v2.6, nothing
+// was locked before).
+const MISSING = { folders: { position: 0, locked: false }, links: { locked: false } };
 
 // sql.query(text, params) runs one query and returns its rows.
 export async function takeBackup(sql, source) {
   const tables = {};
   for (const [table, columns] of Object.entries(TABLES)) {
     tables[table] = await sql.query(
-      `select ${columns.map(quoted).join(", ")} from ${quoted(table)} order by "created_at", "id"`,
+      // The first column is each table's id ("user_id" for vaults).
+      `select ${columns.map(quoted).join(", ")} from ${quoted(table)} order by "created_at", ${quoted(columns[0])}`,
       []
     );
   }
@@ -53,7 +61,7 @@ export async function restoreBackup(sql, backup) {
     return "This isn't a Linkwell backup file (or it's from a newer version).";
   }
   for (const table of Object.keys(TABLES)) {
-    if (!Array.isArray(backup.tables[table])) return `The backup has no "${table}" table.`;
+    if (!Array.isArray(backup.tables[table]) && !NEWER_TABLES.includes(table)) return `The backup has no "${table}" table.`;
   }
 
   for (const table of ["user", "links"]) {
@@ -66,7 +74,7 @@ export async function restoreBackup(sql, backup) {
   // One transaction: either everything goes in, or nothing does.
   const queries = [];
   for (const [table, columns] of Object.entries(TABLES)) {
-    for (const row of backup.tables[table]) {
+    for (const row of backup.tables[table] ?? []) {
       // Folders point at other folders, which may come later in the file
       // (a folder moved into a newer one). They go in pointing nowhere first;
       // the updates below link them up once every folder is in.

@@ -33,6 +33,9 @@ import {
   isUsernameTaken,
   updateUsername,
   countAction,
+  getVault,
+  insertVault,
+  updateVaultPassword,
 } from "@/lib/data";
 import { checkLink } from "@/lib/checkLink";
 import { fetchPageInfo } from "@/lib/fetchTitle";
@@ -51,6 +54,7 @@ import {
   type RateLimitedAction,
 } from "@/lib/limits";
 import { normalizeUsername, usernameError } from "@/lib/username";
+import { parseVaultRecord, VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, type VaultRecord } from "@/lib/vault";
 import type {
   Folder,
   FolderColor,
@@ -467,4 +471,37 @@ export async function saveUsername(input: string): Promise<string | null> {
   // people pick the same name at the same moment.
   await updateUsername(userId, username);
   return null;
+}
+
+// ---- The private vault (v2.6) ----
+// The browser does all the locking (lib/vault.ts); the server only keeps the
+// VaultRecord, which it can't open. It checks the record's shape, because it
+// can't check anything else.
+
+export async function getMyVault(): Promise<VaultRecord | null> {
+  return getVault(await getUserId());
+}
+
+export async function setUpVault(input: VaultRecord): Promise<string | null> {
+  const userId = await getUserId();
+  if (await isTooFast(userId, "vault")) {
+    return TOO_FAST;
+  }
+  const record = parseVaultRecord(input);
+  if (!record) {
+    return VAULT_INVALID;
+  }
+  return (await insertVault(userId, record)) ? null : VAULT_EXISTS;
+}
+
+export async function saveVaultPassword(input: VaultRecord): Promise<string | null> {
+  const userId = await getUserId();
+  if (await isTooFast(userId, "vault")) {
+    return TOO_FAST;
+  }
+  const record = parseVaultRecord(input);
+  if (!record) {
+    return VAULT_INVALID;
+  }
+  return (await updateVaultPassword(userId, record)) ? null : VAULT_CHANGED;
 }

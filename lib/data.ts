@@ -2,7 +2,7 @@ import "server-only";
 import { connection } from "next/server";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { folders, links, rateLimits, user } from "@/db/schema";
+import { folders, links, rateLimits, user, vaults } from "@/db/schema";
 import { toFolder, toLink } from "@/lib/links";
 import {
   FOLDER_IMAGES,
@@ -18,6 +18,7 @@ import {
   type LinkSummary,
 } from "@/lib/linkQuery";
 import type { Folder, FolderColor, FolderIcon, Link, LinkDetails, LinkStatus } from "@/types/link";
+import type { VaultRecord } from "@/lib/vault";
 
 // Every function takes the signed-in user's id and only touches that user's rows.
 // Updates and deletes match on id AND user_id, so a guessed id from someone
@@ -587,6 +588,38 @@ export async function isUsernameTaken(
 
 export async function updateUsername(userId: string, username: string) {
   await db.update(user).set({ username }).where(eq(user.id, userId));
+}
+
+// ---- The private vault (v2.6) ----
+// The server only keeps the VaultRecord: locked copies of the vault key that
+// it can't open (see lib/vault.ts).
+
+export async function getVault(userId: string): Promise<VaultRecord | null> {
+  const [row] = await db.select({ record: vaults.record }).from(vaults).where(eq(vaults.userId, userId));
+  return row?.record ?? null;
+}
+
+// False if this user already has a vault: setting one up never replaces one,
+// or the links locked with the old one could never be opened again.
+export async function insertVault(userId: string, record: VaultRecord): Promise<boolean> {
+  const rows = await db
+    .insert(vaults)
+    .values({ userId, record })
+    .onConflictDoNothing()
+    .returning({ userId: vaults.userId });
+  return rows.length > 0;
+}
+
+// A new vault password. Only the password's copy of the vault key may change:
+// the row is updated only if the recovery key's copy is the one already
+// stored, so a mix-up (an old tab, another device) can't swap in another vault.
+export async function updateVaultPassword(userId: string, record: VaultRecord): Promise<boolean> {
+  const rows = await db
+    .update(vaults)
+    .set({ record, updatedAt: new Date() })
+    .where(and(eq(vaults.userId, userId), sql`${vaults.record}->>'byRecoveryKey' = ${record.byRecoveryKey}`))
+    .returning({ userId: vaults.userId });
+  return rows.length > 0;
 }
 
 // Counts one more use of an action in a time window and returns the new

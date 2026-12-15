@@ -18,6 +18,8 @@ export const RATE_LIMITS = {
   importBookmarks: { max: 100, windowSeconds: 60 * 60 },
   // The old localStorage import, needed once at most.
   importLinks: { max: 5, windowSeconds: 60 * 60 },
+  // Setting up the vault or changing its password: rare, by hand.
+  vault: { max: 10, windowSeconds: 60 * 60 },
 } as const;
 
 export type RateLimitedAction = keyof typeof RATE_LIMITS;

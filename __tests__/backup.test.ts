@@ -33,7 +33,7 @@ describe("taking a backup", () => {
 
     const result = await takeBackup(db, "test");
 
-    expect(Object.keys(result.tables)).toEqual(["user", "account", "folders", "links"]);
+    expect(Object.keys(result.tables)).toEqual(["user", "account", "folders", "links", "vaults"]);
     const everything = db.queries.map((q) => q.text).join("\n");
     for (const secret of ["access_token", "refresh_token", "id_token", "password", "session", "verification", "rate_limits"]) {
       expect(everything).not.toContain(secret);
@@ -52,13 +52,36 @@ describe("restoring a backup", () => {
 
     expect(db.transaction).toHaveBeenCalledTimes(1);
     const inserts = db.queries.filter((q) => q.text.startsWith("insert"));
+    // This file is from before v2.6: no vaults, and nothing locked.
     expect(inserts.map((q) => q.text.match(/insert into "(\w+)"/)?.[1])).toEqual(["user", "account", "folders", "links"]);
+    expect(inserts[2].params[TABLES.folders.indexOf("locked")]).toBe(false);
+    expect(inserts[3].params[TABLES.links.indexOf("locked")]).toBe(false);
     // The tampered column names never reach the database; values go as parameters.
     const accountInsert = inserts[1];
     expect(accountInsert.text).not.toContain("access_token");
     expect(accountInsert.text).not.toContain("drop table");
     expect(accountInsert.params).toHaveLength(TABLES.account.length);
     expect(inserts[3].params).toContain("https://example.com");
+  });
+
+  test("a private vault goes back in after its user, so locked links can still be opened", async () => {
+    const db = fakeDatabase(0);
+    const record = { version: 1, byPassword: "v1.x.y" };
+    const withVault = {
+      ...backup,
+      tables: {
+        ...backup.tables,
+        links: [{ ...backup.tables.links[0], url: "v1.aaa.bbb", locked: true }],
+        vaults: [{ user_id: "u1", record, created_at: "2026-12-15", updated_at: "2026-12-15" }],
+      },
+    };
+
+    expect(await restoreBackup(db, withVault)).toBeNull();
+
+    const inserts = db.queries.filter((q) => q.text.startsWith("insert"));
+    expect(inserts.map((q) => q.text.match(/insert into "(\w+)"/)?.[1])).toEqual(["user", "account", "folders", "links", "vaults"]);
+    expect(inserts[3].params[TABLES.links.indexOf("locked")]).toBe(true);
+    expect(inserts[4].params).toEqual(["u1", record, "2026-12-15", "2026-12-15"]);
   });
 
   test("a backup from before folders had a position puts them in at 0 (the order they were made in)", async () => {

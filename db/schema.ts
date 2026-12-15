@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { index, integer, pgTable, primaryKey, text, timestamp, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import type { VaultRecord } from "../lib/vault";
 import { user } from "./auth-schema";
 
 export const folders = pgTable("folders", {
@@ -26,6 +27,9 @@ export const folders = pgTable("folders", {
   // Its place among the folders next to it (same parent), from 0: the order
   // you drag them into. Ties (folders that moved up a level) go by created_at.
   position: integer("position").notNull().default(0),
+  // v2.6 Private vault: true = `name` is locked text (lib/vault.ts) that only
+  // the owner's browser can read. False for everyone without a vault.
+  locked: boolean("locked").notNull().default(false),
 }, (table) => [
   // Every folder query starts with "this user's folders" (v2.5).
   index("folders_user_idx").on(table.userId),
@@ -59,6 +63,10 @@ export const links = pgTable("links", {
   userId: text("user_id")
     .notNull()
     .references(() => user.id, { onDelete: "cascade" }),
+  // v2.6 Private vault: true = url, title, note and image are locked text
+  // (lib/vault.ts), and `tags` holds ONE locked value (the whole list, as
+  // JSON) instead of one tag per item. Only the owner's browser can read them.
+  locked: boolean("locked").notNull().default(false),
 }, (table) => [
   // Indexes for what's asked most (v2.5). Without them the database reads
   // every user's links to find yours. "where deleted_at is null" leaves the
@@ -70,6 +78,19 @@ export const links = pgTable("links", {
   // The Trash: only deleted links, so it stays small.
   index("links_user_trash_idx").on(table.userId, table.deletedAt).where(sql`${table.deletedAt} is not null`),
 ]);
+
+// v2.6 Private vault: one row per user who set one up. `record` holds only
+// locked copies of the vault key and the password's salt (VaultRecord in
+// lib/vault.ts): nothing in it can be read without the vault password or the
+// recovery key.
+export const vaults = pgTable("vaults", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  record: jsonb("record").$type<VaultRecord>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export type LinkRow = typeof links.$inferSelect;
 export type FolderRow = typeof folders.$inferSelect;

@@ -330,6 +330,7 @@ describe("toLink", () => {
     image: null,
     cameFromFolderId: null,
     deletedAt: null,
+    locked: false,
   };
 
   test("turns the date into an ISO string", () => {
@@ -474,6 +475,7 @@ describe("toFolder", () => {
     icon: null,
     createdAt: new Date("2026-10-09T12:00:00.000Z"),
     deletedAt: null,
+    locked: false,
     parentId: null,
     cameFromFolderId: null,
     pinnedAt: null,

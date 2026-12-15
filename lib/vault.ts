@@ -25,6 +25,11 @@ export const DEFAULT_ITERATIONS = 600_000;
 
 export const MIN_PASSWORD_LENGTH = 12;
 
+// What the server answers when it refuses a vault (app/actions.ts).
+export const VAULT_INVALID = "That vault couldn't be saved. Please reload the page and try again.";
+export const VAULT_EXISTS = "You already have a private vault.";
+export const VAULT_CHANGED = "Your vault changed somewhere else (another tab or device). Please reload the page and try again.";
+
 /** What the server stores for one user's vault: nothing in it is readable. */
 export type VaultRecord = {
   version: 1;
@@ -265,4 +270,51 @@ export async function unlockText(key: CryptoKey, locked: string, context: string
 /** True for a value lockText made (so old, readable values can be told apart). */
 export function isLocked(value: string | null | undefined): boolean {
   return typeof value === "string" && /^v\d+\.[\w-]+\.[\w-]+$/.test(value);
+}
+
+// ---------------------------------------------------------------------------
+// Checking a record that arrives from the browser (the server can't read it,
+// but it can refuse anything that isn't shaped like one before storing it)
+
+/** The fewest PBKDF2 rounds the server accepts, and the most (so a bad record can't freeze the browser). */
+export const MIN_ITERATIONS = DEFAULT_ITERATIONS;
+export const MAX_ITERATIONS = 10_000_000;
+
+// A locked 32-byte vault key: "v1." + 16 characters of IV + "." + 64 of ciphertext.
+const LOCKED_KEY = /^v1\.[\w-]{16}\.[\w-]{64}$/;
+// 16 bytes of salt in base64url.
+const SALT = /^[\w-]{22}$/;
+
+/**
+ * A clean copy of `value` if it's a valid VaultRecord, or null. Only the known
+ * fields are copied, so nothing extra can be stored alongside them.
+ */
+export function parseVaultRecord(value: unknown): VaultRecord | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const kdf = record.kdf as Record<string, unknown> | null | undefined;
+  if (
+    record.version !== VAULT_VERSION ||
+    typeof kdf !== "object" ||
+    kdf === null ||
+    kdf.name !== "PBKDF2" ||
+    kdf.hash !== "SHA-256" ||
+    !Number.isInteger(kdf.iterations) ||
+    (kdf.iterations as number) < MIN_ITERATIONS ||
+    (kdf.iterations as number) > MAX_ITERATIONS ||
+    typeof kdf.salt !== "string" ||
+    !SALT.test(kdf.salt) ||
+    typeof record.byPassword !== "string" ||
+    !LOCKED_KEY.test(record.byPassword) ||
+    typeof record.byRecoveryKey !== "string" ||
+    !LOCKED_KEY.test(record.byRecoveryKey)
+  ) {
+    return null;
+  }
+  return {
+    version: VAULT_VERSION,
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations: kdf.iterations as number, salt: kdf.salt },
+    byPassword: record.byPassword,
+    byRecoveryKey: record.byRecoveryKey,
+  };
 }

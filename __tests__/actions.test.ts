@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { checkAllLinks, createFolder, deleteFolder, deleteForever, moveFolder, emptyTrash, removeLinks, restoreFolder, restoreLinkByUrl, restoreLinks, setReadDates, renameFolder, setFolderColor, setFolderIcon, importBookmarks, importLinks, markLinksRead, moveLinksToFolder, moveToFolder, removeLink, saveLink, saveLinkDetails, saveReadStatus, saveUsername } from "@/app/actions";
-import { countAction, getFolderAncestors, updateFolderPlace, deleteForever as deleteForeverFromTrash, emptyTrash as emptyTrashNow, findTrashedLink, countUserLinks, getLinkUrls, getTrash, restoreFolder as restoreFolderFromTrash, restoreLinks as restoreLinksFromTrash, trashFolder, trashLinks, getFolders, getLinks, insertFolder, insertLink, insertLinks, isUsernameTaken, updateFolderColor, updateFolderIcon, updateFolderName, updateLinkFolder, updateLinkReadAt, updateLinksFolder, updateLinksReadAt, updateLinkImage, updateLinkDetails, updateLinkStatus, updateUsername } from "@/lib/data";
+import { checkAllLinks, createFolder, deleteFolder, deleteForever, moveFolder, emptyTrash, removeLinks, restoreFolder, restoreLinkByUrl, restoreLinks, setReadDates, renameFolder, setFolderColor, setFolderIcon, importBookmarks, importLinks, markLinksRead, moveLinksToFolder, moveToFolder, removeLink, saveLink, saveLinkDetails, saveReadStatus, saveUsername, getMyVault, saveVaultPassword, setUpVault } from "@/app/actions";
+import { countAction, getFolderAncestors, updateFolderPlace, deleteForever as deleteForeverFromTrash, emptyTrash as emptyTrashNow, findTrashedLink, countUserLinks, getLinkUrls, getTrash, restoreFolder as restoreFolderFromTrash, restoreLinks as restoreLinksFromTrash, trashFolder, trashLinks, getFolders, getLinks, insertFolder, insertLink, insertLinks, isUsernameTaken, updateFolderColor, updateFolderIcon, updateFolderName, updateLinkFolder, updateLinkReadAt, updateLinksFolder, updateLinksReadAt, updateLinkImage, updateLinkDetails, updateLinkStatus, updateUsername, getVault, insertVault, updateVaultPassword } from "@/lib/data";
 import { checkLink } from "@/lib/checkLink";
 import { fetchPageInfo } from "@/lib/fetchTitle";
 import { after } from "next/server";
 import { getUserId } from "@/lib/session";
 import { MAX_FOLDERS, MAX_LINKS, TOO_FAST, TOO_MANY_FOLDERS, TOO_MANY_LINKS } from "@/lib/limits";
 import { IN_TRASH } from "@/lib/links";
+import { VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, type VaultRecord } from "@/lib/vault";
 
 vi.mock("@/lib/data", () => ({
   getLinks: vi.fn(async () => []),
@@ -40,6 +41,9 @@ vi.mock("@/lib/data", () => ({
   insertFolder: vi.fn(async (_userId: string, name: string) => ({ id: "f1", name })),
   isUsernameTaken: vi.fn(async () => false),
   updateUsername: vi.fn(async () => {}),
+  getVault: vi.fn(async () => null),
+  insertVault: vi.fn(async () => true),
+  updateVaultPassword: vi.fn(async () => true),
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -61,6 +65,14 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.mocked(getUserId).mockResolvedValue("u1");
 });
+
+// Shaped like a real VaultRecord (lib/vault.ts); the actions only check the shape.
+const vault: VaultRecord = {
+  version: 1,
+  kdf: { name: "PBKDF2", hash: "SHA-256", iterations: 600_000, salt: "A".repeat(22) },
+  byPassword: `v1.${"B".repeat(16)}.${"C".repeat(64)}`,
+  byRecoveryKey: `v1.${"D".repeat(16)}.${"E".repeat(64)}`,
+};
 
 const link = { id: "5f0c6c1e-1b1a-4c3e-9a7e-2d3b4c5d6e7f", url: "https://example.com", tags: [], createdAt: "2026-10-01T12:00:00.000Z" };
 
@@ -91,6 +103,12 @@ describe("signed out", () => {
     await expect(deleteForever([link.id], [])).rejects.toThrow("Not signed in");
     await expect(emptyTrash()).rejects.toThrow("Not signed in");
     await expect(setReadDates([{ id: link.id, readAt: null }])).rejects.toThrow("Not signed in");
+    await expect(getMyVault()).rejects.toThrow("Not signed in");
+    await expect(setUpVault(vault)).rejects.toThrow("Not signed in");
+    await expect(saveVaultPassword(vault)).rejects.toThrow("Not signed in");
+    expect(getVault).not.toHaveBeenCalled();
+    expect(insertVault).not.toHaveBeenCalled();
+    expect(updateVaultPassword).not.toHaveBeenCalled();
 
     expect(getLinks).not.toHaveBeenCalled();
     expect(getFolders).not.toHaveBeenCalled();
@@ -848,5 +866,48 @@ describe("account limits", () => {
 
     expect(insertFolder).not.toHaveBeenCalled();
     expect(vi.mocked(insertLinks).mock.calls[0][1][0].folderId).toBeUndefined();
+  });
+});
+
+describe("the private vault", () => {
+  test("getMyVault gives back only the signed-in user's vault", async () => {
+    vi.mocked(getVault).mockResolvedValueOnce(vault);
+    expect(await getMyVault()).toEqual(vault);
+    expect(getVault).toHaveBeenCalledWith("u1");
+  });
+
+  test("setUpVault stores a clean copy of the record", async () => {
+    expect(await setUpVault({ ...vault, extra: "dropped" } as VaultRecord)).toBeNull();
+    expect(insertVault).toHaveBeenCalledWith("u1", vault);
+  });
+
+  test("setUpVault never replaces a vault that's already there", async () => {
+    vi.mocked(insertVault).mockResolvedValueOnce(false);
+    expect(await setUpVault(vault)).toBe(VAULT_EXISTS);
+  });
+
+  test("anything not shaped like a vault is refused before the database", async () => {
+    const weak = { ...vault, kdf: { ...vault.kdf, iterations: 1000 } };
+    expect(await setUpVault(weak)).toBe(VAULT_INVALID);
+    expect(await setUpVault("nonsense" as unknown as VaultRecord)).toBe(VAULT_INVALID);
+    expect(await saveVaultPassword({ ...vault, byPassword: "readable" })).toBe(VAULT_INVALID);
+    expect(insertVault).not.toHaveBeenCalled();
+    expect(updateVaultPassword).not.toHaveBeenCalled();
+  });
+
+  test("saveVaultPassword saves the new record, or says the vault changed elsewhere", async () => {
+    expect(await saveVaultPassword(vault)).toBeNull();
+    expect(updateVaultPassword).toHaveBeenCalledWith("u1", vault);
+    vi.mocked(updateVaultPassword).mockResolvedValueOnce(false);
+    expect(await saveVaultPassword(vault)).toBe(VAULT_CHANGED);
+  });
+
+  test("setting up and changing the vault are rate limited", async () => {
+    vi.mocked(countAction).mockResolvedValue(11);
+    expect(await setUpVault(vault)).toBe(TOO_FAST);
+    expect(await saveVaultPassword(vault)).toBe(TOO_FAST);
+    expect(insertVault).not.toHaveBeenCalled();
+    expect(updateVaultPassword).not.toHaveBeenCalled();
+    vi.mocked(countAction).mockResolvedValue(1);
   });
 });

@@ -3,12 +3,14 @@
 import { describe, expect, test } from "vitest";
 import {
   DEFAULT_ITERATIONS,
+  MAX_ITERATIONS,
   WrongSecretError,
   checkVaultPassword,
   createVault,
   formatRecoveryKey,
   isLocked,
   lockText,
+  parseVaultRecord,
   setNewPassword,
   unlockText,
   unlockVault,
@@ -182,4 +184,43 @@ describe("a new vault password", () => {
 
 test("formatRecoveryKey tidies a pasted key into groups of 4", () => {
   expect(formatRecoveryKey("abcd efgh-ijkl mn")).toBe("ABCD-EFGH-IJKL-MN");
+});
+
+describe("checking a record the browser sends", () => {
+  test("a real record passes, unchanged", async () => {
+    const { record } = await createVault(password);
+    expect(parseVaultRecord(record)).toEqual(record);
+    expect(parseVaultRecord(JSON.parse(JSON.stringify(record)))).toEqual(record);
+  });
+
+  test("extra fields are dropped", async () => {
+    const { record } = await createVault(password);
+    const sent = { ...record, password, kdf: { ...record.kdf, extra: 1 } };
+    expect(parseVaultRecord(sent)).toEqual(record);
+  });
+
+  test("too few or too many rounds are refused", async () => {
+    const { record } = await createVault(password, fast);
+    expect(parseVaultRecord(record)).toBeNull();
+    const many = { ...record, kdf: { ...record.kdf, iterations: MAX_ITERATIONS + 1 } };
+    expect(parseVaultRecord(many)).toBeNull();
+  });
+
+  test("anything else is refused", async () => {
+    const { record } = await createVault(password);
+    for (const bad of [
+      null,
+      "a string",
+      [],
+      { ...record, version: 2 },
+      { ...record, kdf: { ...record.kdf, name: "scrypt" } },
+      { ...record, kdf: { ...record.kdf, iterations: 600_000.5 } },
+      { ...record, kdf: { ...record.kdf, salt: "short" } },
+      { ...record, byPassword: "https://example.com" },
+      { ...record, byRecoveryKey: record.byRecoveryKey + "AAAA" },
+      { kdf: record.kdf, byPassword: record.byPassword },
+    ]) {
+      expect(parseVaultRecord(bad)).toBeNull();
+    }
+  });
 });
