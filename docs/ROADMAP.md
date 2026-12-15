@@ -12,12 +12,9 @@ Each milestone is small enough to finish and ship on its own. The **"You'll lear
 
 ## 📌 Next time (updated 2026-12-15)
 
-**Where we are:** the live site is back up (since 2026-12-02) and the weekly encrypted backup runs green every Monday. v2.5 Ready for 10,000 links is live (pull request #25). v2.5.1 Staying up for free is almost done: local dev and every browser test now use their own free Neon project, **Linkwell tests**, so testing can't use up the live site's allowance again. Linkwell is now MIT licensed (`LICENSE`). **Next: v2.6 A private vault**, starting with one decision (opt-in or everyone).
+**Where we are:** the live site is up, weekly encrypted backups run green, and v2.5.1 Staying up for free is done (pull request #33): tests and local dev have their own free Neon project, **Linkwell tests**. Linkwell is MIT licensed. **Now: v2.6 A private vault**, decided as an **opt-in** switch. Step 1 (the locking code, `lib/vault.ts`, 22 tests) is written; next is step 2, where the vault is stored.
 
-**Finishing v2.5.1:**
-- [ ] Merge the branch `separate-test-database`, and check the browser tests are green on GitHub again
-- [ ] GitHub → Settings → Secrets and variables → **Dependabot** → `E2E_DATABASE_URL`: the same Linkwell tests string (so Dependabot's pull requests are tested too)
-- [ ] Once they're green: delete the old `e2e` and `dev` branches inside the **live** Neon project (never its default branch). They now go unused, and they share the live allowance
+**Left from v2.5.1:**
 - [ ] Together: the restore fire drill (unlock the newest weekly backup, restore it into an empty Neon branch)
 - [ ] Optional, recommended: renew the secrets that were pasted into a chat on 2026-12-15 (live database password, Google client secret, `BETTER_AUTH_SECRET`, `CRON_SECRET`); how is in `MAINTENANCE.md` → "Secrets"
 
@@ -673,7 +670,7 @@ Choices made while building it (2026-11-18):
 
 **You'll learn:** measuring before optimising, database indexes, `EXPLAIN` in SQL, pagination, infinite scrolling, and full-text search.
 
-## 🔜 v2.5.1: Staying up for free 🛟 (almost done, 2026-12-15)
+## ✅ v2.5.1: Staying up for free 🛟 (done 2026-12-15, pull request #33)
 
 **What happened:** on 2026-11-19 the live site went down (`/api/health` said `"down"`, nobody could sign in) and every browser test failed at "create the test user". The code was fine: Neon refused every query with *"Your account or project has exceeded the quota"* (HTTP 402). Linkwell is on Neon's free plan, and it ran out of its monthly allowance.
 
@@ -714,7 +711,7 @@ Choices made while building it (2026-11-18):
 
 **You'll learn:** how serverless databases charge (compute hours, sleeping, data transfer), why a health check can cost money, keeping test and live data apart, and automated, encrypted backups.
 
-## 🔜 v2.6: A private vault 🔐 (planned 2026-11-03)
+## 🔜 v2.6: A private vault 🔐 (in progress, started 2026-12-15)
 
 Today your links are private from other users (every query checks who you are), but they're stored as plain text: whoever can open the database (the developer, Neon, or someone who steals a backup) could read them. A vault changes that. Links are locked in your browser before they're sent, and only your **vault password** unlocks them. The server only ever stores scrambled data, like Bitwarden or 1Password. This is called **end-to-end encryption**, or a **zero-knowledge** design.
 
@@ -742,16 +739,19 @@ link "https://…", title, note, tags ────┴► 🔒 locked text ──
 - **Social features (the long-term vision) need sharing keys**: a shared folder would get its own key, given to the people who may read it. That's much harder, so sharing stays out of the vault at first (public folders would be unlocked on purpose)
 - **"Hack-proof" isn't a real promise.** It protects against a stolen database or backup, and against anyone reading the database, the developer included. It can't protect against a hacked computer, a weak vault password, or a changed version of the app's own code (the browser runs whatever code the site sends). Bitwarden's web vault has the same limit. Write this plainly on the privacy page
 
-**Steps (a first sketch)**
-- [ ] Decide: everyone gets a vault, or it's an opt-in "Private vault" switch (easier to ship and to test, and the server features keep working for people who don't turn it on)
-- [ ] A design note in `docs/DECISIONS.md`: which fields are locked, the key derivation and its settings, the recovery key, and what moves to the browser
-- [ ] Set up the vault: choose a vault password, show the recovery key once, lock every existing link in the browser and send them back locked (a one-time move, in batches)
-- [ ] Unlock screen after signing in; lock again on sign-out or after a while doing nothing
-- [ ] Saving, editing, importing and exporting work on locked data (the browser locks and unlocks)
-- [ ] Change the vault password (re-lock the key, not every link), and recover with the recovery key
-- [ ] Backups stay locked too, so a stolen backup file is useless
+**Steps** (decided 2026-12-15: **opt-in**, a "Private vault" switch on the account page)
+- [x] Decide: everyone gets a vault, or it's an opt-in "Private vault" switch → **opt-in**. Accounts without it keep every server feature
+- [x] A design note in `docs/DECISIONS.md`: the vault key, PBKDF2 (600,000 rounds), the recovery key, values tied to their link and field
+- [x] **1. The locking code:** `lib/vault.ts` (set up, open with the password or the recovery key, change the password, lock and unlock text), with 22 tests in `__tests__/vault.test.ts`. No screens yet
+- [ ] **2. Where it's stored:** a `vaults` table (one row per user: the `VaultRecord`), and a `locked` flag on links and folders so old readable rows and locked rows can live side by side during the move. Decide which columns hold locked text (`url`, `title`, `note`, `image`, folder `name`) and how `tags` are stored (one locked value instead of a `text[]`). Migration on Linkwell tests first
+- [ ] **3. Set up the vault:** account page → "Private vault" → choose a password → show the recovery key once (with "I've saved it" before going on) → lock every existing link and folder in the browser and send them back locked, in batches, resumable if the tab closes
+- [ ] **4. Unlock screen** after signing in; lock again on sign-out, on closing the tab, or after a while doing nothing
+- [ ] **5. Everyday use on locked data:** list, search (in the browser), save, edit, folders, Trash, import and export. Saving no longer fetches titles on the server for vault users
+- [ ] **6. Server features off for vault users:** the daily broken-link check and title fetching skip locked links; a "Check my links" button while unlocked can come later
+- [ ] **7. Change the password, and recover with the recovery key** (the code is done in step 1; this is the screens)
+- [ ] Backups stay locked too, so a stolen backup file is useless (they already hold only what the database holds)
 - [ ] The privacy page and `SECURITY.md` explain exactly what the server can and can't see
-- [ ] Tests: the server never receives a readable address, a wrong password fails safely, the recovery key works, and a changed password still opens old links
+- [ ] Browser tests: the server never receives a readable address, a wrong password fails safely, the recovery key works, and a changed password still opens old links
 - [ ] Ask someone who knows security to look it over before calling it done
 
 **You'll learn:** encryption in the browser (Web Crypto, AES-GCM), deriving keys from passwords, the "zero-knowledge" idea, threat models (what you protect against, and what you can't), and how to say it honestly to the people who trust you with their data.
