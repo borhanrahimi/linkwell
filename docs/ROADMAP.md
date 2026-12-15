@@ -12,7 +12,7 @@ Each milestone is small enough to finish and ship on its own. The **"You'll lear
 
 ## 📌 Next time (updated 2026-12-15)
 
-**Where we are:** the live site is up, weekly encrypted backups run green, and v2.5.1 Staying up for free is done (pull request #33): tests and local dev have their own free Neon project, **Linkwell tests**. Linkwell is MIT licensed. **Now: v2.6 A private vault**, decided as an **opt-in** switch. Steps 1 (the locking code, `lib/vault.ts`) and 2 (where it's stored, migration `0019`) are written on the branch `private-vault`; next is step 3, setting up the vault. **Before merging:** `npm run backup`, then migration `0019` on production.
+**Where we are:** the live site is up, weekly encrypted backups run green, and v2.5.1 Staying up for free is done (pull request #33): tests and local dev have their own free Neon project, **Linkwell tests**. Linkwell is MIT licensed. **Now: v2.6 A private vault**, decided as an **opt-in** switch. Steps 1 (the locking code, `lib/vault.ts`) and 2 (where it's stored, migration `0019`) are written on the branch `private-vault`; steps 3 (setting it up) and 4 (the unlock screen) are done too; next is step 5, everyday use on locked data. **Don't merge before step 5:** a vault user's lists show scrambled text until then. **Before merging:** `npm run backup`, then migration `0019` on production.
 
 **Left from v2.5.1:**
 - [ ] Together: the restore fire drill (unlock the newest weekly backup, restore it into an empty Neon branch)
@@ -744,8 +744,8 @@ link "https://…", title, note, tags ────┴► 🔒 locked text ──
 - [x] A design note in `docs/DECISIONS.md`: the vault key, PBKDF2 (600,000 rounds), the recovery key, values tied to their link and field
 - [x] **1. The locking code:** `lib/vault.ts` (set up, open with the password or the recovery key, change the password, lock and unlock text), with 22 tests in `__tests__/vault.test.ts`. No screens yet
 - [x] **2. Where it's stored:** migration `0019`: a `vaults` table (one row per user: the `VaultRecord`), and a `locked` flag on links and folders. Locked links keep `tags` as one locked value (the whole list). Server actions `getMyVault`, `setUpVault` (never replaces a vault) and `saveVaultPassword` (only if the recovery copy matches), rate limited; backups include vaults. **Migration `0019` must run on production before this merges** (every list now reads the `locked` column)
-- [ ] **3. Set up the vault:** account page → "Private vault" → choose a password → show the recovery key once (with "I've saved it" before going on) → lock every existing link and folder in the browser and send them back locked, in batches, resumable if the tab closes
-- [ ] **4. Unlock screen** after signing in; lock again on sign-out, on closing the tab, or after a while doing nothing
+- [x] **3. Set up the vault:** account page → **Private vault** → choose a password (twice, plus "nobody can reset this") → the recovery key, shown once with Copy and Download, before anything is saved → every link and folder (Trash too) locked in the browser, 100 at a time, with a progress bar; a closed tab is finished later with **Finish locking**. `components/PrivateVault.tsx`, actions `getRowsToLock` / `saveLockedRows`; tests in `__tests__/privateVault.test.tsx` and `e2e/vault.spec.ts` (which reads the database to prove nothing readable is left). **Until steps 4 and 5, a vault user's lists show scrambled text: don't merge before then**
+- [x] **4. Unlock screen** after signing in (`components/VaultGate.tsx`): the vault password, or **Forgot it? Use your recovery key**. The key stays in memory only (`components/VaultProvider.tsx`, in the root layout): moving between pages keeps it; a reload, closing the tab, **Lock** in the top bar, signing out, or 15 minutes without touching the page locks it again. Tests in `__tests__/vaultGate.test.tsx` and `e2e/vault.spec.ts`. Later, maybe: "remember on this device", since every reload (and opening the app from the Home Screen) asks again
 - [ ] **5. Everyday use on locked data:** list, search (in the browser), save, edit, folders, Trash, import and export. Saving no longer fetches titles on the server for vault users
 - [ ] **6. Server features off for vault users:** the daily broken-link check and title fetching skip locked links; a "Check my links" button while unlocked can come later
 - [ ] **7. Change the password, and recover with the recovery key** (the code is done in step 1; this is the screens)
@@ -784,6 +784,23 @@ Not planned yet, but worth remembering:
 2. **Real users and their feedback:** find 10 to 20 people who keep using Linkwell every week, and learn what they miss
 3. **A better layout** (now planned as v1.9): a sidebar with your folders, a choice of views (cards, a compact list, or big previews), and a details panel beside the list. Take the navigation ideas, but keep what's Linkwell's own (Rediscover, coming back to links) front and centre
 4. **Later, not now: a paid version (Linkwell Pro).** Only once people clearly use Linkwell and want more. A free plan with the basics, and Pro for features that cost money to run (AI summaries, archive copies, more storage), with a pricing page and payments (for example Stripe). Until then, build costly features with an on/off switch and a limit, so they're ready to become Pro
+
+**Privacy, after v2.6** (talked through 2026-12-15; the goal: someone who can open the database can't tell **who** uses Linkwell, or **what** they saved):
+
+- **Anonymous accounts.** Today the `user` table keeps each person's name, email and Google picture, `account` keeps Google's sign-in tokens readable, and `session` keeps the IP address and browser of each sign-in. Instead:
+  - Don't save the name, email or picture: `mapProfileToUser` in `lib/auth.ts` turns them into `"Linkwell user"`, `g-<Google's account number>@hidden.invalid` and no picture. Checked in the sign-in library's code (`better-auth/dist/oauth2/link-account.mjs`): a returning person is found by Google's account number first, so a made-up email is safe
+  - `account.encryptOAuthTokens: true` (or drop the tokens: Linkwell never uses them after sign-in), `advanced.ipAddress.disableIpTracking: true`, and a session hook that leaves out the browser
+  - A one-time migration that wipes the name, email, picture, tokens, IP addresses and browsers already stored (it also wipes yours)
+  - The app shows `@username` or "Linkwell user" instead of a name and photo; the account page stops showing the email
+  - What's still visible: Google's account number (only Google can match it to a person), dates, counts, read/unread. Google itself always knows who signs in, and the server sees the email for a moment at each sign-in without keeping it. You can no longer email your users
+- **A vault for everyone (decide).** With the opt-in vault (v2.6), people who don't turn it on still have readable links. To keep **everyone's** links unreadable, the vault becomes part of signing up: titles, pictures, the daily check and search all move to the browser, and anyone who loses both their password and recovery key loses their links
+
+**Save documents, not just links** (idea 2026-12-15): keep files such as PDFs, notes and documents next to links, in the same folders, with titles, tags, Trash and search. Things to work out first:
+- Where the files live: Neon's free plan is far too small for files, so they need file storage (Vercel's or another free tier), with a size limit per file and per account
+- Notes typed straight into Linkwell (no file) could come first: they fit in the database like a link's note does
+- With the vault, files are locked in the browser before upload like everything else (big files in pieces)
+- Previews (the first page of a PDF, a picture) and search inside files are harder; maybe later
+- Export and backups have to include files too
 
 **Other ideas:**
 
