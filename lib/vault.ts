@@ -1,0 +1,268 @@
+// v2.6 "A private vault": locking and unlocking links in the browser.
+//
+// How it fits together (the design is in docs/DECISIONS.md, 2026-12-15):
+//
+//   vault password ──PBKDF2──► password key ──┐
+//                                             ├─ each one locks a copy of ─► VAULT KEY ──AES-GCM──► every link field
+//   recovery key (random) ────────────────────┘
+//
+// - The VAULT KEY is a random AES-256 key made once, when the vault is set up.
+//   It locks every field. It never leaves the browser unlocked.
+// - The server only stores a VaultRecord: two locked copies of the vault key
+//   (one opened by the password, one by the recovery key) and the PBKDF2 salt.
+//   With that alone, nobody can read anything.
+// - Changing the password locks the same vault key again under the new
+//   password; no link has to be locked again.
+//
+// Only the browser's own Web Crypto API (`crypto.subtle`), no home-made
+// crypto and no packages. It works the same in Node 22, so it can be tested.
+
+export const VAULT_VERSION = 1;
+
+// OWASP's 2023 advice for PBKDF2-SHA256. Saved in each VaultRecord, so it can
+// be raised later without breaking vaults made before.
+export const DEFAULT_ITERATIONS = 600_000;
+
+export const MIN_PASSWORD_LENGTH = 12;
+
+/** What the server stores for one user's vault: nothing in it is readable. */
+export type VaultRecord = {
+  version: 1;
+  kdf: { name: "PBKDF2"; hash: "SHA-256"; iterations: number; salt: string };
+  /** The vault key, locked with the key made from the vault password. */
+  byPassword: string;
+  /** The vault key, locked with the recovery key. */
+  byRecoveryKey: string;
+};
+
+/** The password or recovery key was wrong (or the record was changed). */
+export class WrongSecretError extends Error {
+  constructor() {
+    super("That password or recovery key doesn't open this vault.");
+    this.name = "WrongSecretError";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers: bytes ⇄ text
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function randomBytes(length: number): Uint8Array<ArrayBuffer> {
+  return crypto.getRandomValues(new Uint8Array(length));
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
+  const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+// The recovery key is written down by hand, so it uses Crockford's base32:
+// no I, L, O or U, case doesn't matter, and dashes and spaces are ignored.
+const BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+function toBase32(bytes: Uint8Array): string {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function fromBase32(text: string): Uint8Array<ArrayBuffer> | null {
+  const clean = text
+    .toUpperCase()
+    .replace(/[\s-]/g, "")
+    .replace(/[IL]/g, "1")
+    .replace(/O/g, "0");
+  const bytes: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const char of clean) {
+    const index = BASE32.indexOf(char);
+    if (index === -1) return null;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+// ---------------------------------------------------------------------------
+// Locking with AES-GCM
+//
+// A locked value looks like "v1.<iv>.<ciphertext>". The IV is 12 random bytes,
+// new for every value. GCM also checks the value wasn't changed: a wrong key
+// or an edited value fails instead of giving back garbage.
+
+const PREFIX = `v${VAULT_VERSION}.`;
+
+async function seal(key: CryptoKey, data: Uint8Array<ArrayBuffer>, context: string): Promise<string> {
+  const iv = randomBytes(12);
+  const sealed = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: encoder.encode(context) },
+    key,
+    data,
+  );
+  return `${PREFIX}${toBase64Url(iv)}.${toBase64Url(new Uint8Array(sealed))}`;
+}
+
+async function open(key: CryptoKey, locked: string, context: string): Promise<Uint8Array<ArrayBuffer>> {
+  const parts = locked.split(".");
+  if (parts.length !== 3 || `${parts[0]}.` !== PREFIX) throw new Error("Not a locked value");
+  const opened = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64Url(parts[1]), additionalData: encoder.encode(context) },
+    key,
+    fromBase64Url(parts[2]),
+  );
+  return new Uint8Array(opened);
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+
+async function passwordKey(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(password.normalize("NFC")), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+// Not extractable: once imported, the page's own code can use the key but
+// can't read its bytes back out (so a bug can't send it anywhere).
+function aesKey(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+// The context ties each locked copy to its purpose, so the server can't swap
+// the password copy and the recovery copy, or pass one off as a link field.
+const BY_PASSWORD = "vault-key:password";
+const BY_RECOVERY = "vault-key:recovery";
+
+async function openVaultKeyBytes(record: VaultRecord, secret: VaultSecret): Promise<Uint8Array<ArrayBuffer>> {
+  try {
+    if ("password" in secret) {
+      const key = await passwordKey(secret.password, fromBase64Url(record.kdf.salt), record.kdf.iterations);
+      return await open(key, record.byPassword, BY_PASSWORD);
+    }
+    const raw = fromBase32(secret.recoveryKey);
+    if (!raw || raw.length !== 32) throw new WrongSecretError();
+    return await open(await aesKey(raw), record.byRecoveryKey, BY_RECOVERY);
+  } catch {
+    throw new WrongSecretError();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What the app uses
+
+/** Either the vault password or the recovery key: both open the vault. */
+export type VaultSecret = { password: string } | { recoveryKey: string };
+
+/** An error message for a vault password that's too weak, or null if it's fine. */
+export function checkVaultPassword(password: string): string | null {
+  if ([...password.trim()].length < MIN_PASSWORD_LENGTH) {
+    return `Use at least ${MIN_PASSWORD_LENGTH} characters. A few random words are easy to remember and hard to guess.`;
+  }
+  return null;
+}
+
+/** The recovery key as people write it down: 13 groups of 4. */
+export function formatRecoveryKey(recoveryKey: string): string {
+  const clean = recoveryKey.replace(/[\s-]/g, "").toUpperCase();
+  return clean.match(/.{1,4}/g)?.join("-") ?? "";
+}
+
+/**
+ * Sets up a new vault. Returns what to store on the server, the recovery key
+ * to show the person ONCE, and the vault key, already unlocked for this visit.
+ */
+export async function createVault(
+  password: string,
+  options: { iterations?: number } = {},
+): Promise<{ record: VaultRecord; recoveryKey: string; key: CryptoKey }> {
+  const problem = checkVaultPassword(password);
+  if (problem) throw new Error(problem);
+  const vaultKey = randomBytes(32);
+  const recoveryRaw = randomBytes(32);
+  const salt = randomBytes(16);
+  const iterations = options.iterations ?? DEFAULT_ITERATIONS;
+
+  const record: VaultRecord = {
+    version: VAULT_VERSION,
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toBase64Url(salt) },
+    byPassword: await seal(await passwordKey(password, salt, iterations), vaultKey, BY_PASSWORD),
+    byRecoveryKey: await seal(await aesKey(recoveryRaw), vaultKey, BY_RECOVERY),
+  };
+  return { record, recoveryKey: formatRecoveryKey(toBase32(recoveryRaw)), key: await aesKey(vaultKey) };
+}
+
+/** Opens the vault with the password or the recovery key. Throws WrongSecretError. */
+export async function unlockVault(record: VaultRecord, secret: VaultSecret): Promise<CryptoKey> {
+  return aesKey(await openVaultKeyBytes(record, secret));
+}
+
+/**
+ * A new vault password, from the old one or from the recovery key (when the
+ * password is forgotten). Returns the new record to store; the recovery key
+ * and every locked link stay as they are.
+ */
+export async function setNewPassword(
+  record: VaultRecord,
+  secret: VaultSecret,
+  newPassword: string,
+  options: { iterations?: number } = {},
+): Promise<VaultRecord> {
+  const problem = checkVaultPassword(newPassword);
+  if (problem) throw new Error(problem);
+  const vaultKey = await openVaultKeyBytes(record, secret);
+  const salt = randomBytes(16);
+  const iterations = options.iterations ?? DEFAULT_ITERATIONS;
+  return {
+    ...record,
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toBase64Url(salt) },
+    byPassword: await seal(await passwordKey(newPassword, salt, iterations), vaultKey, BY_PASSWORD),
+  };
+}
+
+/**
+ * Locks one piece of text. `context` says what it is and whose, for example
+ * `link:<id>:url`: the same text locked for another link or field won't open
+ * there, so the server can't move locked values around.
+ */
+export async function lockText(key: CryptoKey, text: string, context: string): Promise<string> {
+  return seal(key, encoder.encode(text), context);
+}
+
+/** Unlocks what lockText locked, with the same context. Throws if anything differs. */
+export async function unlockText(key: CryptoKey, locked: string, context: string): Promise<string> {
+  return decoder.decode(await open(key, locked, context));
+}
+
+/** True for a value lockText made (so old, readable values can be told apart). */
+export function isLocked(value: string | null | undefined): boolean {
+  return typeof value === "string" && /^v\d+\.[\w-]+\.[\w-]+$/.test(value);
+}
