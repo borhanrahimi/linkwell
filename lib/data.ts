@@ -18,7 +18,7 @@ import {
   type LinkSummary,
 } from "@/lib/linkQuery";
 import type { Folder, FolderColor, FolderIcon, Link, LinkDetails, LinkStatus } from "@/types/link";
-import type { VaultRecord } from "@/lib/vault";
+import type { LinkFields, LockedFolderRow, LockedLinkRow, VaultRecord } from "@/lib/vault";
 
 // Every function takes the signed-in user's id and only touches that user's rows.
 // Updates and deletes match on id AND user_id, so a guessed id from someone
@@ -620,6 +620,60 @@ export async function updateVaultPassword(userId: string, record: VaultRecord): 
     .where(and(eq(vaults.userId, userId), sql`${vaults.record}->>'byRecoveryKey' = ${record.byRecoveryKey}`))
     .returning({ userId: vaults.userId });
   return rows.length > 0;
+}
+
+// Locking an account's links and folders, a batch at a time (v2.6 step 3).
+// The Trash is locked too: everything with locked = false still needs it.
+
+export async function countUnlocked(userId: string): Promise<number> {
+  const [[{ count: linkCount }], [{ count: folderCount }]] = await db.batch([
+    db.select({ count: sql<number>`count(*)::int` }).from(links).where(and(eq(links.userId, userId), eq(links.locked, false))),
+    db.select({ count: sql<number>`count(*)::int` }).from(folders).where(and(eq(folders.userId, userId), eq(folders.locked, false))),
+  ]);
+  return linkCount + folderCount;
+}
+
+export async function getRowsToLock(
+  userId: string,
+  limit: number
+): Promise<{ links: (LinkFields & { id: string })[]; folders: { id: string; name: string }[] }> {
+  const [linkRows, folderRows] = await db.batch([
+    db
+      .select({ id: links.id, url: links.url, title: links.title, note: links.note, image: links.image, tags: links.tags })
+      .from(links)
+      .where(and(eq(links.userId, userId), eq(links.locked, false)))
+      .orderBy(asc(links.id))
+      .limit(limit),
+    db
+      .select({ id: folders.id, name: folders.name })
+      .from(folders)
+      .where(and(eq(folders.userId, userId), eq(folders.locked, false)))
+      .orderBy(asc(folders.id))
+      .limit(limit),
+  ]);
+  return { links: linkRows, folders: folderRows };
+}
+
+// Only rows of this user that aren't locked yet: a row is never locked twice
+// (that would make it unreadable), and nobody else's rows can be touched.
+export async function saveLockedRows(userId: string, lockedLinks: LockedLinkRow[], lockedFolders: LockedFolderRow[]) {
+  const updates = [
+    ...lockedLinks.map(({ id, url, title, note, image, tags }) =>
+      db
+        .update(links)
+        .set({ url, title, note, image, tags, locked: true })
+        .where(and(eq(links.id, id), eq(links.userId, userId), eq(links.locked, false)))
+    ),
+    ...lockedFolders.map(({ id, name }) =>
+      db
+        .update(folders)
+        .set({ name, locked: true })
+        .where(and(eq(folders.id, id), eq(folders.userId, userId), eq(folders.locked, false)))
+    ),
+  ];
+  if (updates.length === 0) return;
+  // One batch: one transaction, so a batch is either all locked or not at all.
+  await db.batch(updates as [(typeof updates)[number], ...(typeof updates)[number][]]);
 }
 
 // Counts one more use of an action in a time window and returns the new

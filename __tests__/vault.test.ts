@@ -11,10 +11,19 @@ import {
   isLocked,
   lockText,
   parseVaultRecord,
+  LOCKED_LIMITS,
+  cleanLockedFolder,
+  cleanLockedLink,
+  lockFolderName,
+  lockLinkFields,
+  lockedMaxLength,
+  unlockFolderName,
+  unlockLinkFields,
   setNewPassword,
   unlockText,
   unlockVault,
 } from "../lib/vault";
+import { FOLDER_NAME_MAX_LENGTH, NOTE_MAX_LENGTH, TAGS_MAX, TAG_MAX_LENGTH, TITLE_MAX_LENGTH, URL_MAX_LENGTH } from "../lib/links";
 
 // PBKDF2 at full strength takes about half a second per try, so most tests
 // use fewer rounds. One test below checks the real default.
@@ -222,5 +231,74 @@ describe("checking a record the browser sends", () => {
     ]) {
       expect(parseVaultRecord(bad)).toBeNull();
     }
+  });
+});
+
+describe("locking a whole link or folder", () => {
+  const id = "5f0c6c1e-1b1a-4c3e-9a7e-2d3b4c5d6e7f";
+  const other = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+  const link = { url, title: "A secret page", note: null, image: "", tags: ["work", "später"] };
+
+  test("every field locks and comes back as it was; null stays null", async () => {
+    const { key } = await createVault(password, fast);
+    const locked = await lockLinkFields(key, id, link);
+    expect(locked.note).toBeNull();
+    expect(locked.tags).toHaveLength(1);
+    for (const value of [locked.url, locked.title, locked.image, locked.tags[0]]) {
+      expect(isLocked(value)).toBe(true);
+    }
+    expect(JSON.stringify(locked)).not.toMatch(/secret|work|example/);
+    expect(await unlockLinkFields(key, id, locked)).toEqual(link);
+  });
+
+  test("a locked link doesn't open as another link, and fields can't be swapped", async () => {
+    const { key } = await createVault(password, fast);
+    const locked = await lockLinkFields(key, id, link);
+    await expect(unlockLinkFields(key, other, locked)).rejects.toThrow();
+    await expect(unlockLinkFields(key, id, { ...locked, title: locked.url })).rejects.toThrow();
+  });
+
+  test("folder names lock and unlock, tied to their folder", async () => {
+    const { key } = await createVault(password, fast);
+    const locked = await lockFolderName(key, id, "Taxes 2026");
+    expect(await unlockFolderName(key, id, locked)).toBe("Taxes 2026");
+    await expect(unlockFolderName(key, other, locked)).rejects.toThrow();
+  });
+
+  test("the server's size limits match the readable limits", () => {
+    expect(LOCKED_LIMITS).toMatchObject({ url: URL_MAX_LENGTH, title: TITLE_MAX_LENGTH, note: NOTE_MAX_LENGTH, folderName: FOLDER_NAME_MAX_LENGTH });
+    expect(LOCKED_LIMITS.tags).toBeGreaterThanOrEqual(JSON.stringify(Array(TAGS_MAX).fill("x".repeat(TAG_MAX_LENGTH))).length);
+  });
+
+  test("the longest allowed value still fits once locked, even in 4-byte characters", async () => {
+    const { key } = await createVault(password, fast);
+    const longest = await lockText(key, "😀".repeat(TITLE_MAX_LENGTH), "x");
+    expect(longest.length).toBeLessThanOrEqual(lockedMaxLength(TITLE_MAX_LENGTH));
+  });
+
+  test("the server accepts real locked rows, and copies only known fields", async () => {
+    const { key } = await createVault(password, fast);
+    const locked = { id, ...(await lockLinkFields(key, id, link)) };
+    expect(cleanLockedLink({ ...locked, userId: "someone-else", locked: false })).toEqual(locked);
+    const folder = { id, name: await lockFolderName(key, id, "Taxes") };
+    expect(cleanLockedFolder({ ...folder, parentId: other })).toEqual(folder);
+  });
+
+  test("the server refuses readable text, bad ids and oversized values", async () => {
+    const { key } = await createVault(password, fast);
+    const locked = { id, ...(await lockLinkFields(key, id, link)) };
+    for (const bad of [
+      null,
+      { ...locked, id: "1" },
+      { ...locked, url: "https://example.com" },
+      { ...locked, title: "readable" },
+      { ...locked, tags: ["work"] },
+      { ...locked, tags: [locked.tags[0], locked.tags[0]] },
+      { ...locked, note: `v1.${"A".repeat(16)}.${"A".repeat(lockedMaxLength(NOTE_MAX_LENGTH))}` },
+    ]) {
+      expect(cleanLockedLink(bad)).toBeNull();
+    }
+    expect(cleanLockedFolder({ id, name: "Taxes" })).toBeNull();
+    expect(cleanLockedFolder({ id: "x", name: locked.url })).toBeNull();
   });
 });

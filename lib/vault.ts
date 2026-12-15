@@ -25,9 +25,14 @@ export const DEFAULT_ITERATIONS = 600_000;
 
 export const MIN_PASSWORD_LENGTH = 12;
 
+// An open vault locks itself after this long without a click, tap, key press
+// or scroll (components/VaultProvider.tsx).
+export const VAULT_IDLE_MINUTES = 15;
+
 // What the server answers when it refuses a vault (app/actions.ts).
 export const VAULT_INVALID = "That vault couldn't be saved. Please reload the page and try again.";
 export const VAULT_EXISTS = "You already have a private vault.";
+export const NO_VAULT = "Set up your private vault first.";
 export const VAULT_CHANGED = "Your vault changed somewhere else (another tab or device). Please reload the page and try again.";
 
 /** What the server stores for one user's vault: nothing in it is readable. */
@@ -318,3 +323,134 @@ export function parseVaultRecord(value: unknown): VaultRecord | null {
     byRecoveryKey: record.byRecoveryKey,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Locking a whole link or folder (v2.6 step 3)
+//
+// Each field is locked on its own, tied to its link and field. `null` stays
+// null (so the server can tell a link has no note, but not what a note says).
+// The tags are locked together, as one JSON list, stored as the only item of
+// the `tags` column (docs/DECISIONS.md, 2026-12-15).
+
+export type LinkFields = {
+  url: string;
+  title: string | null;
+  note: string | null;
+  image: string | null;
+  tags: string[];
+};
+
+/** The same fields, locked: what the server stores for a locked link. */
+export type LockedLinkFields = {
+  url: string;
+  title: string | null;
+  note: string | null;
+  image: string | null;
+  tags: [string];
+};
+
+const linkContext = (id: string, field: keyof LinkFields) => `link:${id}:${field}`;
+const folderContext = (id: string) => `folder:${id}:name`;
+
+async function lockOrNull(key: CryptoKey, value: string | null, context: string) {
+  return value === null ? null : lockText(key, value, context);
+}
+
+async function unlockOrNull(key: CryptoKey, value: string | null, context: string) {
+  return value === null ? null : unlockText(key, value, context);
+}
+
+export async function lockLinkFields(key: CryptoKey, id: string, link: LinkFields): Promise<LockedLinkFields> {
+  const [url, title, note, image, tags] = await Promise.all([
+    lockText(key, link.url, linkContext(id, "url")),
+    lockOrNull(key, link.title, linkContext(id, "title")),
+    lockOrNull(key, link.note, linkContext(id, "note")),
+    lockOrNull(key, link.image, linkContext(id, "image")),
+    lockText(key, JSON.stringify(link.tags), linkContext(id, "tags")),
+  ]);
+  return { url, title, note, image, tags: [tags] };
+}
+
+export async function unlockLinkFields(key: CryptoKey, id: string, locked: LockedLinkFields): Promise<LinkFields> {
+  const [url, title, note, image, tags] = await Promise.all([
+    unlockText(key, locked.url, linkContext(id, "url")),
+    unlockOrNull(key, locked.title, linkContext(id, "title")),
+    unlockOrNull(key, locked.note, linkContext(id, "note")),
+    unlockOrNull(key, locked.image, linkContext(id, "image")),
+    unlockText(key, locked.tags[0], linkContext(id, "tags")),
+  ]);
+  const list: unknown = JSON.parse(tags);
+  return { url, title, note, image, tags: Array.isArray(list) ? list.filter((tag) => typeof tag === "string") : [] };
+}
+
+export function lockFolderName(key: CryptoKey, id: string, name: string): Promise<string> {
+  return lockText(key, name, folderContext(id));
+}
+
+export function unlockFolderName(key: CryptoKey, id: string, locked: string): Promise<string> {
+  return unlockText(key, locked, folderContext(id));
+}
+
+// ---------------------------------------------------------------------------
+// Checking locked rows that arrive from the browser
+//
+// The server can't read them, so it checks what it can: real ids, values that
+// look locked, and sizes no bigger than the longest allowed readable value
+// could become once locked.
+
+/** How long the locked form of `chars` characters can be (UTF-8 is at most 4 bytes a character). */
+export function lockedMaxLength(chars: number): number {
+  const bytes = chars * 4 + 16; // + the 16-byte GCM tag
+  return PREFIX.length + 16 + 1 + Math.ceil((bytes * 4) / 3);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function lockedWithin(value: unknown, chars: number): value is string {
+  return typeof value === "string" && isLocked(value) && value.length <= lockedMaxLength(chars);
+}
+
+function lockedOrNullWithin(value: unknown, chars: number): value is string | null {
+  return value === null || lockedWithin(value, chars);
+}
+
+// The limits a readable link has (lib/links.ts), repeated as numbers here so
+// this file stays free of app imports. A test checks they match.
+export const LOCKED_LIMITS = { url: 2048, title: 500, note: 500, image: 2048, tags: 20 * (50 + 3) + 2, folderName: 100 };
+
+export type LockedLinkRow = LockedLinkFields & { id: string };
+export type LockedFolderRow = { id: string; name: string };
+
+/** A clean copy of one locked link from the browser, or null if anything about it is off. */
+export function cleanLockedLink(value: unknown): LockedLinkRow | null {
+  if (typeof value !== "object" || value === null) return null;
+  const row = value as Record<string, unknown>;
+  const tags = row.tags;
+  if (
+    typeof row.id !== "string" ||
+    !UUID.test(row.id) ||
+    !lockedWithin(row.url, LOCKED_LIMITS.url) ||
+    !lockedOrNullWithin(row.title, LOCKED_LIMITS.title) ||
+    !lockedOrNullWithin(row.note, LOCKED_LIMITS.note) ||
+    !lockedOrNullWithin(row.image, LOCKED_LIMITS.image) ||
+    !Array.isArray(tags) ||
+    tags.length !== 1 ||
+    !lockedWithin(tags[0], LOCKED_LIMITS.tags)
+  ) {
+    return null;
+  }
+  return { id: row.id, url: row.url, title: row.title, note: row.note, image: row.image, tags: [tags[0]] };
+}
+
+/** A clean copy of one locked folder from the browser, or null. */
+export function cleanLockedFolder(value: unknown): LockedFolderRow | null {
+  if (typeof value !== "object" || value === null) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || !UUID.test(row.id) || !lockedWithin(row.name, LOCKED_LIMITS.folderName)) {
+    return null;
+  }
+  return { id: row.id, name: row.name };
+}
+
+/** How many links and folders the browser locks and sends back at a time. */
+export const LOCK_BATCH_SIZE = 100;

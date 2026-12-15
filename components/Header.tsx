@@ -3,6 +3,7 @@ import Link from "next/link";
 import Avatar from "@/components/Avatar";
 import SignOutButton from "@/components/SignOutButton";
 import LogoMark from "@/components/LogoMark";
+import { LockButton } from "@/components/VaultProvider";
 
 type HeaderProps = {
   user?: { name: string; image?: string | null; username?: string | null };
@@ -56,6 +57,7 @@ export default function Header({ user, children, end, hideMiddleOnPhones = false
                 {user.username ? `@${user.username}` : user.name}
               </span>
             </Link>
+            <LockButton />
             <SignOutButton className="btn-quiet max-md:hidden" />
           </div>
         )

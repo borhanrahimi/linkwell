@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import VaultProvider from "@/components/VaultProvider";
 import { SITE } from "@/lib/site";
 
 // What browsers, search engines and chat apps show for Linkwell. The preview
@@ -23,7 +24,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col bg-canvas">{children}</body>
+      <body className="min-h-full flex flex-col bg-canvas">
+        {/* Holds the open private vault's key in memory (v2.6), across pages. */}
+        <VaultProvider>{children}</VaultProvider>
+      </body>
     </html>
   );
 }

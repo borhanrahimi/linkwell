@@ -20,6 +20,9 @@ export const RATE_LIMITS = {
   importLinks: { max: 5, windowSeconds: 60 * 60 },
   // Setting up the vault or changing its password: rare, by hand.
   vault: { max: 10, windowSeconds: 60 * 60 },
+  // Locking an account, 100 links and 100 folders per batch: 10,000 links
+  // need 100 batches.
+  lockBatch: { max: 300, windowSeconds: 60 * 60 },
 } as const;
 
 export type RateLimitedAction = keyof typeof RATE_LIMITS;

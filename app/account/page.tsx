@@ -9,8 +9,10 @@ import DeleteAccount from "@/components/DeleteAccount";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import ImportBookmarks from "@/components/ImportBookmarks";
+import PrivateVault from "@/components/PrivateVault";
 import UsernameForm from "@/components/UsernameForm";
 import { auth } from "@/lib/auth";
+import { countUnlocked, getVault } from "@/lib/data";
 
 export const metadata = { title: "Your account" };
 
@@ -20,6 +22,7 @@ export default async function AccountPage() {
     redirect("/");
   }
   const { user } = session;
+  const [vault, unlocked] = await Promise.all([getVault(user.id), countUnlocked(user.id)]);
   const joined = user.createdAt.toLocaleDateString("en", { month: "long", year: "numeric" });
 
   return (
@@ -77,6 +80,10 @@ export default async function AccountPage() {
                 then choose it here. Their folders become Linkwell folders.
               </p>
               <ImportBookmarks />
+            </div>
+
+            <div className="mt-6 border-t border-line pt-6">
+              <PrivateVault hasVault={vault !== null} unlocked={unlocked} />
             </div>
 
             <div className="mt-6 border-t border-line pt-6">

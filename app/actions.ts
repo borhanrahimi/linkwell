@@ -36,6 +36,9 @@ import {
   getVault,
   insertVault,
   updateVaultPassword,
+  countUnlocked,
+  getRowsToLock as getRowsToLockFromDatabase,
+  saveLockedRows as saveLockedRowsToDatabase,
 } from "@/lib/data";
 import { checkLink } from "@/lib/checkLink";
 import { fetchPageInfo } from "@/lib/fetchTitle";
@@ -54,7 +57,20 @@ import {
   type RateLimitedAction,
 } from "@/lib/limits";
 import { normalizeUsername, usernameError } from "@/lib/username";
-import { parseVaultRecord, VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, type VaultRecord } from "@/lib/vault";
+import {
+  cleanLockedFolder,
+  cleanLockedLink,
+  LOCK_BATCH_SIZE,
+  NO_VAULT,
+  parseVaultRecord,
+  VAULT_CHANGED,
+  VAULT_EXISTS,
+  VAULT_INVALID,
+  type LinkFields,
+  type LockedFolderRow,
+  type LockedLinkRow,
+  type VaultRecord,
+} from "@/lib/vault";
 import type {
   Folder,
   FolderColor,
@@ -505,3 +521,44 @@ export async function saveVaultPassword(input: VaultRecord): Promise<string | nu
   }
   return (await updateVaultPassword(userId, record)) ? null : VAULT_CHANGED;
 }
+
+// Locking an account's links and folders (v2.6 step 3). The browser asks for
+// a batch of unlocked rows, locks them, and sends them back; it repeats until
+// countUnlocked says 0. Only for an account that has a vault.
+
+export async function getRowsToLock(): Promise<{
+  links: (LinkFields & { id: string })[];
+  folders: { id: string; name: string }[];
+  remaining: number;
+} | string> {
+  const userId = await getUserId();
+  if (!(await getVault(userId))) {
+    return NO_VAULT;
+  }
+  const [rows, remaining] = await Promise.all([getRowsToLockFromDatabase(userId, LOCK_BATCH_SIZE), countUnlocked(userId)]);
+  return { ...rows, remaining };
+}
+
+export async function saveLockedRows(input: { links: LockedLinkRow[]; folders: LockedFolderRow[] }): Promise<string | null> {
+  const userId = await getUserId();
+  if (await isTooFast(userId, "lockBatch")) {
+    return TOO_FAST;
+  }
+  if (!(await getVault(userId))) {
+    return NO_VAULT;
+  }
+  const linkList: unknown[] = Array.isArray(input?.links) ? input.links : [];
+  const folderList: unknown[] = Array.isArray(input?.folders) ? input.folders : [];
+  if (linkList.length > LOCK_BATCH_SIZE || folderList.length > LOCK_BATCH_SIZE) {
+    return VAULT_INVALID;
+  }
+  const lockedLinks = linkList.map(cleanLockedLink);
+  const lockedFolders = folderList.map(cleanLockedFolder);
+  // All or nothing: one readable value in the batch, and none of it is saved.
+  if (lockedLinks.includes(null) || lockedFolders.includes(null)) {
+    return VAULT_INVALID;
+  }
+  await saveLockedRowsToDatabase(userId, lockedLinks as LockedLinkRow[], lockedFolders as LockedFolderRow[]);
+  return null;
+}
+

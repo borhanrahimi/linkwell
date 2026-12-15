@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { checkAllLinks, createFolder, deleteFolder, deleteForever, moveFolder, emptyTrash, removeLinks, restoreFolder, restoreLinkByUrl, restoreLinks, setReadDates, renameFolder, setFolderColor, setFolderIcon, importBookmarks, importLinks, markLinksRead, moveLinksToFolder, moveToFolder, removeLink, saveLink, saveLinkDetails, saveReadStatus, saveUsername, getMyVault, saveVaultPassword, setUpVault } from "@/app/actions";
-import { countAction, getFolderAncestors, updateFolderPlace, deleteForever as deleteForeverFromTrash, emptyTrash as emptyTrashNow, findTrashedLink, countUserLinks, getLinkUrls, getTrash, restoreFolder as restoreFolderFromTrash, restoreLinks as restoreLinksFromTrash, trashFolder, trashLinks, getFolders, getLinks, insertFolder, insertLink, insertLinks, isUsernameTaken, updateFolderColor, updateFolderIcon, updateFolderName, updateLinkFolder, updateLinkReadAt, updateLinksFolder, updateLinksReadAt, updateLinkImage, updateLinkDetails, updateLinkStatus, updateUsername, getVault, insertVault, updateVaultPassword } from "@/lib/data";
+import { checkAllLinks, createFolder, deleteFolder, deleteForever, moveFolder, emptyTrash, removeLinks, restoreFolder, restoreLinkByUrl, restoreLinks, setReadDates, renameFolder, setFolderColor, setFolderIcon, importBookmarks, importLinks, markLinksRead, moveLinksToFolder, moveToFolder, removeLink, saveLink, saveLinkDetails, saveReadStatus, saveUsername, getMyVault, saveVaultPassword, setUpVault, getRowsToLock, saveLockedRows } from "@/app/actions";
+import { countAction, getFolderAncestors, updateFolderPlace, deleteForever as deleteForeverFromTrash, emptyTrash as emptyTrashNow, findTrashedLink, countUserLinks, getLinkUrls, getTrash, restoreFolder as restoreFolderFromTrash, restoreLinks as restoreLinksFromTrash, trashFolder, trashLinks, getFolders, getLinks, insertFolder, insertLink, insertLinks, isUsernameTaken, updateFolderColor, updateFolderIcon, updateFolderName, updateLinkFolder, updateLinkReadAt, updateLinksFolder, updateLinksReadAt, updateLinkImage, updateLinkDetails, updateLinkStatus, updateUsername, getVault, insertVault, updateVaultPassword, countUnlocked, getRowsToLock as getRowsToLockFromDatabase, saveLockedRows as saveLockedRowsToDatabase } from "@/lib/data";
 import { checkLink } from "@/lib/checkLink";
 import { fetchPageInfo } from "@/lib/fetchTitle";
 import { after } from "next/server";
 import { getUserId } from "@/lib/session";
 import { MAX_FOLDERS, MAX_LINKS, TOO_FAST, TOO_MANY_FOLDERS, TOO_MANY_LINKS } from "@/lib/limits";
 import { IN_TRASH } from "@/lib/links";
-import { VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, type VaultRecord } from "@/lib/vault";
+import { LOCK_BATCH_SIZE, NO_VAULT, VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, type VaultRecord } from "@/lib/vault";
 
 vi.mock("@/lib/data", () => ({
   getLinks: vi.fn(async () => []),
@@ -44,6 +44,9 @@ vi.mock("@/lib/data", () => ({
   getVault: vi.fn(async () => null),
   insertVault: vi.fn(async () => true),
   updateVaultPassword: vi.fn(async () => true),
+  countUnlocked: vi.fn(async () => 0),
+  getRowsToLock: vi.fn(async () => ({ links: [], folders: [] })),
+  saveLockedRows: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -109,6 +112,9 @@ describe("signed out", () => {
     expect(getVault).not.toHaveBeenCalled();
     expect(insertVault).not.toHaveBeenCalled();
     expect(updateVaultPassword).not.toHaveBeenCalled();
+    await expect(getRowsToLock()).rejects.toThrow("Not signed in");
+    await expect(saveLockedRows({ links: [], folders: [] })).rejects.toThrow("Not signed in");
+    expect(saveLockedRowsToDatabase).not.toHaveBeenCalled();
 
     expect(getLinks).not.toHaveBeenCalled();
     expect(getFolders).not.toHaveBeenCalled();
@@ -911,3 +917,44 @@ describe("the private vault", () => {
     vi.mocked(countAction).mockResolvedValue(1);
   });
 });
+
+describe("locking an account's links and folders", () => {
+  const locked = (n: number) => `v1.${"A".repeat(16)}.${"B".repeat(n)}`;
+  const lockedLink = { id: link.id, url: locked(40), title: locked(30), note: null, image: null, tags: [locked(20)] as [string] };
+  const lockedFolder = { id: "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d", name: locked(24) };
+
+  test("only works once the account has a vault", async () => {
+    expect(await getRowsToLock()).toBe(NO_VAULT);
+    expect(await saveLockedRows({ links: [lockedLink], folders: [] })).toBe(NO_VAULT);
+    expect(saveLockedRowsToDatabase).not.toHaveBeenCalled();
+  });
+
+  test("hands out the next batch, and how many are left", async () => {
+    vi.mocked(getVault).mockResolvedValueOnce(vault);
+    vi.mocked(countUnlocked).mockResolvedValueOnce(250);
+    expect(await getRowsToLock()).toEqual({ links: [], folders: [], remaining: 250 });
+    expect(getRowsToLockFromDatabase).toHaveBeenCalledWith("u1", LOCK_BATCH_SIZE);
+  });
+
+  test("saves locked rows, with known fields only", async () => {
+    vi.mocked(getVault).mockResolvedValueOnce(vault);
+    expect(await saveLockedRows({ links: [{ ...lockedLink, userId: "u2" } as typeof lockedLink], folders: [lockedFolder] })).toBeNull();
+    expect(saveLockedRowsToDatabase).toHaveBeenCalledWith("u1", [lockedLink], [lockedFolder]);
+  });
+
+  test("one readable value and nothing in the batch is saved", async () => {
+    vi.mocked(getVault).mockResolvedValue(vault);
+    expect(await saveLockedRows({ links: [lockedLink, { ...lockedLink, url: "https://example.com" }], folders: [] })).toBe(VAULT_INVALID);
+    expect(await saveLockedRows({ links: [], folders: [{ ...lockedFolder, name: "Taxes" }] })).toBe(VAULT_INVALID);
+    expect(await saveLockedRows({ links: Array(LOCK_BATCH_SIZE + 1).fill(lockedLink), folders: [] })).toBe(VAULT_INVALID);
+    expect(saveLockedRowsToDatabase).not.toHaveBeenCalled();
+    vi.mocked(getVault).mockResolvedValue(null);
+  });
+
+  test("is rate limited", async () => {
+    vi.mocked(countAction).mockResolvedValue(301);
+    expect(await saveLockedRows({ links: [lockedLink], folders: [] })).toBe(TOO_FAST);
+    vi.mocked(countAction).mockResolvedValue(1);
+  });
+});
+
