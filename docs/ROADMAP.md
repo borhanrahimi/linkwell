@@ -12,7 +12,7 @@ Each milestone is small enough to finish and ship on its own. The **"You'll lear
 
 ## 📌 Next time (updated 2026-12-15)
 
-**Where we are:** the live site is up, weekly encrypted backups run green, and v2.5.1 Staying up for free is done (pull request #33): tests and local dev have their own free Neon project, **Linkwell tests**. Linkwell is MIT licensed. **Now: v2.6 A private vault**, decided as an **opt-in** switch. Step 1 (the locking code, `lib/vault.ts`, 22 tests) is written; next is step 2, where the vault is stored.
+**Where we are:** the live site is up, weekly encrypted backups run green, and v2.5.1 Staying up for free is done (pull request #33): tests and local dev have their own free Neon project, **Linkwell tests**. Linkwell is MIT licensed. **Now: v2.6 A private vault**, decided as an **opt-in** switch. Steps 1 (the locking code, `lib/vault.ts`) and 2 (where it's stored, migration `0019`) are written on the branch `private-vault`; next is step 3, setting up the vault. **Before merging:** `npm run backup`, then migration `0019` on production.
 
 **Left from v2.5.1:**
 - [ ] Together: the restore fire drill (unlock the newest weekly backup, restore it into an empty Neon branch)
@@ -743,7 +743,7 @@ link "https://…", title, note, tags ────┴► 🔒 locked text ──
 - [x] Decide: everyone gets a vault, or it's an opt-in "Private vault" switch → **opt-in**. Accounts without it keep every server feature
 - [x] A design note in `docs/DECISIONS.md`: the vault key, PBKDF2 (600,000 rounds), the recovery key, values tied to their link and field
 - [x] **1. The locking code:** `lib/vault.ts` (set up, open with the password or the recovery key, change the password, lock and unlock text), with 22 tests in `__tests__/vault.test.ts`. No screens yet
-- [ ] **2. Where it's stored:** a `vaults` table (one row per user: the `VaultRecord`), and a `locked` flag on links and folders so old readable rows and locked rows can live side by side during the move. Decide which columns hold locked text (`url`, `title`, `note`, `image`, folder `name`) and how `tags` are stored (one locked value instead of a `text[]`). Migration on Linkwell tests first
+- [x] **2. Where it's stored:** migration `0019`: a `vaults` table (one row per user: the `VaultRecord`), and a `locked` flag on links and folders. Locked links keep `tags` as one locked value (the whole list). Server actions `getMyVault`, `setUpVault` (never replaces a vault) and `saveVaultPassword` (only if the recovery copy matches), rate limited; backups include vaults. **Migration `0019` must run on production before this merges** (every list now reads the `locked` column)
 - [ ] **3. Set up the vault:** account page → "Private vault" → choose a password → show the recovery key once (with "I've saved it" before going on) → lock every existing link and folder in the browser and send them back locked, in batches, resumable if the tab closes
 - [ ] **4. Unlock screen** after signing in; lock again on sign-out, on closing the tab, or after a while doing nothing
 - [ ] **5. Everyday use on locked data:** list, search (in the browser), save, edit, folders, Trash, import and export. Saving no longer fetches titles on the server for vault users
