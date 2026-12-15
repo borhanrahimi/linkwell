@@ -59,3 +59,7 @@ npm run dev               # http://localhost:3000
 | [Save from anywhere](docs/SAVE_FROM_ANYWHERE.md) | Setting up the extension, bookmarklet and phone |
 | [Roadmap](docs/ROADMAP.md) | What's done and what's next |
 | [Security](SECURITY.md) | How users are protected, and how to report a problem |
+
+## License
+
+[MIT](LICENSE): you may use, copy and change the code, as long as the copyright notice stays with it.
