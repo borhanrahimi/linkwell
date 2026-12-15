@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { checkAllLinks, createFolder, deleteFolder, deleteForever, moveFolder, emptyTrash, removeLinks, restoreFolder, restoreLinkByUrl, restoreLinks, setReadDates, renameFolder, setFolderColor, setFolderIcon, importBookmarks, importLinks, markLinksRead, moveLinksToFolder, moveToFolder, removeLink, saveLink, saveLinkDetails, saveReadStatus, saveUsername, getMyVault, saveVaultPassword, setUpVault, getRowsToLock, saveLockedRows } from "@/app/actions";
-import { countAction, getFolderAncestors, updateFolderPlace, deleteForever as deleteForeverFromTrash, emptyTrash as emptyTrashNow, findTrashedLink, countUserLinks, getLinkUrls, getTrash, restoreFolder as restoreFolderFromTrash, restoreLinks as restoreLinksFromTrash, trashFolder, trashLinks, getFolders, getLinks, insertFolder, insertLink, insertLinks, isUsernameTaken, updateFolderColor, updateFolderIcon, updateFolderName, updateLinkFolder, updateLinkReadAt, updateLinksFolder, updateLinksReadAt, updateLinkImage, updateLinkDetails, updateLinkStatus, updateUsername, getVault, insertVault, updateVaultPassword, countUnlocked, getRowsToLock as getRowsToLockFromDatabase, saveLockedRows as saveLockedRowsToDatabase } from "@/lib/data";
+import { checkAllLinks, createFolder, deleteFolder, deleteForever, moveFolder, emptyTrash, removeLinks, restoreFolder, restoreLinkByUrl, restoreLinks, setReadDates, renameFolder, setFolderColor, setFolderIcon, importBookmarks, importLinks, markLinksRead, moveLinksToFolder, moveToFolder, removeLink, saveLink, saveLinkDetails, saveReadStatus, saveUsername, getMyVault, saveVaultPassword, setUpVault, getRowsToLock, saveLockedRows, saveLockedLink, saveLockedLinks, saveLockedDetails, createLockedFolder, renameLockedFolder, createFolder as createFolderAction, renameFolder as renameFolderAction } from "@/app/actions";
+import { countAction, getFolderAncestors, updateFolderPlace, deleteForever as deleteForeverFromTrash, emptyTrash as emptyTrashNow, findTrashedLink, countUserLinks, getLinkUrls, getTrash, restoreFolder as restoreFolderFromTrash, restoreLinks as restoreLinksFromTrash, trashFolder, trashLinks, getFolders, getLinks, insertFolder, insertLink, insertLinks, isUsernameTaken, updateFolderColor, updateFolderIcon, updateFolderName, updateLinkFolder, updateLinkReadAt, updateLinksFolder, updateLinksReadAt, updateLinkImage, updateLinkDetails, updateLinkStatus, updateUsername, getVault, insertVault, updateVaultPassword, countUnlocked, getRowsToLock as getRowsToLockFromDatabase, saveLockedRows as saveLockedRowsToDatabase, hasVault, insertLockedLinks, insertLockedFolder, updateLockedDetails, updateLockedFolderName } from "@/lib/data";
 import { checkLink } from "@/lib/checkLink";
 import { fetchPageInfo } from "@/lib/fetchTitle";
 import { after } from "next/server";
 import { getUserId } from "@/lib/session";
 import { MAX_FOLDERS, MAX_LINKS, TOO_FAST, TOO_MANY_FOLDERS, TOO_MANY_LINKS } from "@/lib/limits";
 import { IN_TRASH } from "@/lib/links";
-import { LOCK_BATCH_SIZE, NO_VAULT, VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, type VaultRecord } from "@/lib/vault";
+import { LOCK_BATCH_SIZE, NO_VAULT, VAULT_CHANGED, VAULT_EXISTS, VAULT_INVALID, VAULT_ON, type VaultRecord } from "@/lib/vault";
 
 vi.mock("@/lib/data", () => ({
   getLinks: vi.fn(async () => []),
@@ -47,6 +47,11 @@ vi.mock("@/lib/data", () => ({
   countUnlocked: vi.fn(async () => 0),
   getRowsToLock: vi.fn(async () => ({ links: [], folders: [] })),
   saveLockedRows: vi.fn(async () => {}),
+  hasVault: vi.fn(async () => false),
+  insertLockedLinks: vi.fn(async (_userId: string, rows: unknown[]) => rows.length),
+  updateLockedDetails: vi.fn(async () => {}),
+  insertLockedFolder: vi.fn(async (_userId: string, id: string, name: string) => ({ id, name, locked: true })),
+  updateLockedFolderName: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -956,5 +961,98 @@ describe("locking an account's links and folders", () => {
     expect(await saveLockedRows({ links: [lockedLink], folders: [] })).toBe(TOO_FAST);
     vi.mocked(countAction).mockResolvedValue(1);
   });
+});
+
+describe("everyday use with a private vault", () => {
+  const locked = (n: number) => `v1.${"A".repeat(16)}.${"B".repeat(n)}`;
+  const folderId = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+  const newLink = { id: link.id, url: locked(40), title: null, note: null, image: null, tags: [locked(20)] as [string], createdAt: link.createdAt, folderId };
+
+  afterEach(() => {
+    vi.mocked(hasVault).mockResolvedValue(false);
+  });
+
+  test("with a vault on, the usual actions refuse to store anything readable", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    expect(await saveLink(link)).toBe(VAULT_ON);
+    await expect(saveLinkDetails(link.id, { title: "Readable", tags: "", note: "" })).rejects.toThrow(VAULT_ON);
+    expect(await importLinks([link])).toEqual([]);
+    expect(await importBookmarks([{ url: "https://example.com", tags: [] }])).toBe(VAULT_ON);
+    expect(await createFolderAction("Taxes")).toBe(VAULT_ON);
+    expect(await renameFolderAction("f1", "Taxes")).toBe(VAULT_ON);
+    expect(insertLink).not.toHaveBeenCalled();
+    expect(insertLinks).not.toHaveBeenCalled();
+    expect(updateLinkDetails).not.toHaveBeenCalled();
+    expect(insertFolder).not.toHaveBeenCalled();
+    expect(updateFolderName).not.toHaveBeenCalled();
+  });
+
+  test("the locked versions only work with a vault", async () => {
+    expect(await saveLockedLink(newLink)).toBe(NO_VAULT);
+    expect(await saveLockedDetails(link.id, { title: null, note: null, tags: [locked(20)] })).toBe(NO_VAULT);
+    expect(await createLockedFolder(folderId, locked(24))).toBe(NO_VAULT);
+    expect(await renameLockedFolder(folderId, locked(24))).toBe(NO_VAULT);
+    expect(insertLockedLinks).not.toHaveBeenCalled();
+  });
+
+  test("saveLockedLink stores a locked link, only into the user's own folder", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    vi.mocked(getFolders).mockResolvedValueOnce([{ id: folderId, name: locked(24) }]);
+    expect(await saveLockedLink(newLink)).toBeNull();
+    expect(insertLockedLinks).toHaveBeenLastCalledWith("u1", [newLink]);
+
+    expect(await saveLockedLink({ ...newLink, folderId: "5f0c6c1e-0000-4c3e-9a7e-2d3b4c5d6e7f" })).toBeNull();
+    expect(insertLockedLinks).toHaveBeenLastCalledWith("u1", [{ ...newLink, folderId: null }]);
+  });
+
+  test("saveLockedLink refuses readable text, and keeps the link limit", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    expect(await saveLockedLink({ ...newLink, url: "https://example.com" })).toBe(VAULT_INVALID);
+    vi.mocked(countUserLinks).mockResolvedValueOnce(MAX_LINKS);
+    expect(await saveLockedLink(newLink)).toBe(TOO_MANY_LINKS);
+    expect(insertLockedLinks).not.toHaveBeenCalled();
+  });
+
+  test("saveLockedLinks takes an import batch, up to the link limit", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    vi.mocked(countUserLinks).mockResolvedValueOnce(MAX_LINKS - 1);
+    const second = { ...newLink, id: "1a2b3c4d-1b1a-4c3e-9a7e-2d3b4c5d6e7f" };
+    expect(await saveLockedLinks([newLink, second])).toBe(1);
+    expect(vi.mocked(insertLockedLinks).mock.calls[0][1]).toHaveLength(1);
+  });
+
+  test("saveLockedDetails stores locked Edit fields; readable ones are refused", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    const details = { title: locked(30), note: null, tags: [locked(20)] as [string] };
+    expect(await saveLockedDetails(link.id, details)).toBeNull();
+    expect(updateLockedDetails).toHaveBeenCalledWith("u1", link.id, details);
+    expect(await saveLockedDetails(link.id, { ...details, title: "Readable" })).toBe(VAULT_INVALID);
+    expect(await saveLockedDetails("not-an-id", details)).toBe(VAULT_INVALID);
+  });
+
+  test("createLockedFolder makes a folder with the browser's id, inside the user's own folders only", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    expect(await createLockedFolder(folderId, locked(24))).toEqual({ id: folderId, name: locked(24), locked: true });
+    expect(insertLockedFolder).toHaveBeenCalledWith("u1", folderId, locked(24), expect.any(String), null);
+    expect(await createLockedFolder(folderId, locked(24), "5f0c6c1e-0000-4c3e-9a7e-2d3b4c5d6e7f")).toBe("That folder doesn't exist any more.");
+    expect(await createLockedFolder(folderId, "Readable")).toBe(VAULT_INVALID);
+  });
+
+  test("renameLockedFolder stores the locked name", async () => {
+    vi.mocked(hasVault).mockResolvedValue(true);
+    expect(await renameLockedFolder(folderId, locked(24))).toBeNull();
+    expect(updateLockedFolderName).toHaveBeenCalledWith("u1", folderId, locked(24));
+    expect(await renameLockedFolder(folderId, "Readable")).toBe(VAULT_INVALID);
+  });
+});
+
+test("Check links never visits a locked link's (scrambled) address", async () => {
+  vi.mocked(getLinks).mockResolvedValueOnce([
+    { ...link, id: "a" },
+    { ...link, id: "b", url: "v1.AAAAAAAAAAAAAAAA.BBBB", locked: true },
+  ]);
+  await checkAllLinks();
+  expect(checkLink).toHaveBeenCalledTimes(1);
+  expect(checkLink).toHaveBeenCalledWith(link.url);
 });
 

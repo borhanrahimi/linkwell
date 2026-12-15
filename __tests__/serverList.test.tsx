@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 
 // Every action does nothing; the tests look at what was asked.
 vi.mock("@/app/actions", () => {
-  const names = ["checkAllLinks", "createFolder", "deleteFolder", "deleteForever", "emptyTrash", "importLinks", "markLinksRead", "moveFolder", "moveLinksToFolder", "moveToFolder", "removeLink", "removeLinks", "renameFolder", "restoreFolder", "restoreLinks", "saveLink", "saveLinkDetails", "saveReadStatus", "setFolderColor", "setFolderIcon", "setFolderPinned", "setReadDates"];
+  const names = ["checkAllLinks", "createFolder", "deleteFolder", "deleteForever", "emptyTrash", "importLinks", "markLinksRead", "moveFolder", "moveLinksToFolder", "moveToFolder", "removeLink", "removeLinks", "renameFolder", "restoreFolder", "restoreLinkByUrl", "restoreLinks", "saveLink", "saveLinkDetails", "saveReadStatus", "setFolderColor", "setFolderIcon", "setFolderPinned", "setReadDates"];
   return Object.fromEntries(names.map((name) => [name, vi.fn(async () => {})]));
 });
 

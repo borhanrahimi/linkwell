@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import NextLink from "next/link";
-import { createFolder, restoreLinkByUrl, saveLink } from "@/app/actions";
 import FolderPicker, { useLastFolder } from "@/components/FolderPicker";
+import { useLinkActions } from "@/components/LinkActions";
 import { createLink, getDomain, IN_TRASH, parseTags, TITLE_MAX_LENGTH } from "@/lib/links";
 import type { Folder } from "@/types/link";
 
@@ -19,6 +19,8 @@ export default function ShareForm({
   title: string;
   initialFolders?: Folder[];
 }) {
+  // The server's actions, or a private vault's (v2.6), which lock first.
+  const { createFolder, restoreLinkByUrl, saveLink } = useLinkActions();
   const [titleInput, setTitleInput] = useState(title);
   const [folders, setFolders] = useState(initialFolders);
   // Until you pick one, the folder you saved to last time (if it still exists).

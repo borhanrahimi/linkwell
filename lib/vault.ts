@@ -17,6 +17,8 @@
 // Only the browser's own Web Crypto API (`crypto.subtle`), no home-made
 // crypto and no packages. It works the same in Node 22, so it can be tested.
 
+import type { Folder, Link } from "@/types/link";
+
 export const VAULT_VERSION = 1;
 
 // OWASP's 2023 advice for PBKDF2-SHA256. Saved in each VaultRecord, so it can
@@ -33,6 +35,9 @@ export const VAULT_IDLE_MINUTES = 15;
 export const VAULT_INVALID = "That vault couldn't be saved. Please reload the page and try again.";
 export const VAULT_EXISTS = "You already have a private vault.";
 export const NO_VAULT = "Set up your private vault first.";
+export const STILL_LOCKED = "Some links or folders are still locked. Please try again.";
+// The server refuses readable text for an account with a vault (v2.6 step 5).
+export const VAULT_ON = "Your private vault is on, so this can only be saved from the Linkwell app, where it's locked first.";
 export const VAULT_CHANGED = "Your vault changed somewhere else (another tab or device). Please reload the page and try again.";
 
 /** What the server stores for one user's vault: nothing in it is readable. */
@@ -454,3 +459,80 @@ export function cleanLockedFolder(value: unknown): LockedFolderRow | null {
 
 /** How many links and folders the browser locks and sends back at a time. */
 export const LOCK_BATCH_SIZE = 100;
+
+// ---------------------------------------------------------------------------
+// The app's own shapes (v2.6 step 5): a Link or Folder as the server sends it,
+// opened in the browser, and a new link locked before it's sent.
+
+/** A link as the page shows it. Rows that aren't locked (yet) come back as they are. */
+export async function unlockLink(key: CryptoKey, link: Link): Promise<Link> {
+  if (!link.locked) return link;
+  const fields = await unlockLinkFields(key, link.id, {
+    url: link.url,
+    title: link.title ?? null,
+    note: link.note ?? null,
+    image: link.image ?? null,
+    tags: [link.tags?.[0] ?? ""],
+  });
+  const opened: Link = { ...link };
+  delete opened.locked;
+  return {
+    ...opened,
+    url: fields.url,
+    title: fields.title ?? undefined,
+    note: fields.note ?? undefined,
+    // "" means the page had none: the same as no picture (as in toLink).
+    image: fields.image || undefined,
+    tags: fields.tags,
+  };
+}
+
+export async function unlockFolder(key: CryptoKey, folder: Folder): Promise<Folder> {
+  if (!folder.locked) return folder;
+  const opened: Folder = { ...folder, name: await unlockFolderName(key, folder.id, folder.name) };
+  delete opened.locked;
+  return opened;
+}
+
+/** What the server stores for a new locked link (saveLockedLink). */
+export type NewLockedLink = LockedLinkRow & { createdAt: string; folderId: string | null };
+
+export async function lockNewLink(key: CryptoKey, link: Link): Promise<NewLockedLink> {
+  const locked = await lockLinkFields(key, link.id, {
+    url: link.url,
+    title: link.title ?? null,
+    note: link.note ?? null,
+    image: null,
+    tags: link.tags ?? [],
+  });
+  return { id: link.id, ...locked, createdAt: link.createdAt, folderId: link.folderId ?? null };
+}
+
+/** The Edit form's fields, locked (saveLockedDetails). */
+export type LockedDetails = { title: string | null; note: string | null; tags: [string] };
+
+export async function lockDetails(key: CryptoKey, id: string, details: { title?: string; note?: string; tags: string[] }): Promise<LockedDetails> {
+  const [title, note, tags] = await Promise.all([
+    lockOrNull(key, details.title ?? null, linkContext(id, "title")),
+    lockOrNull(key, details.note ?? null, linkContext(id, "note")),
+    lockText(key, JSON.stringify(details.tags), linkContext(id, "tags")),
+  ]);
+  return { title, note, tags: [tags] };
+}
+
+/** A clean copy of locked Edit-form fields from the browser, or null. */
+export function cleanLockedDetails(value: unknown): LockedDetails | null {
+  if (typeof value !== "object" || value === null) return null;
+  const row = value as Record<string, unknown>;
+  const tags = row.tags;
+  if (
+    !lockedOrNullWithin(row.title, LOCKED_LIMITS.title) ||
+    !lockedOrNullWithin(row.note, LOCKED_LIMITS.note) ||
+    !Array.isArray(tags) ||
+    tags.length !== 1 ||
+    !lockedWithin(tags[0], LOCKED_LIMITS.tags)
+  ) {
+    return null;
+  }
+  return { title: row.title, note: row.note, tags: [tags[0]] };
+}

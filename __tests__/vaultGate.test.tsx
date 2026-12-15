@@ -24,7 +24,7 @@ beforeAll(async () => {
 function app(vault: VaultRecord | null) {
   return render(
     <VaultProvider>
-      <VaultGate record={vault} header={<p>the top bar</p>}>
+      <VaultGate record={vault} userId="u1" header={<p>the top bar</p>}>
         <Header user={{ name: "Sam" }} />
         <p>your links</p>
       </VaultGate>
@@ -33,7 +33,7 @@ function app(vault: VaultRecord | null) {
 }
 
 async function enter(label: string, value: string) {
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(await screen.findByLabelText(label), { target: { value } });
   fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
 }
 
@@ -48,7 +48,7 @@ describe("the unlock screen", () => {
 
   test("with a vault, the app waits for the password; a wrong one is refused", async () => {
     app(record);
-    expect(screen.getByText("Your vault is locked")).toBeTruthy();
+    expect(await screen.findByText("Your vault is locked")).toBeTruthy();
     expect(screen.getByText("the top bar")).toBeTruthy();
     expect(screen.queryByText("your links")).toBeNull();
 
@@ -62,7 +62,7 @@ describe("the unlock screen", () => {
 
   test("the recovery key opens it too, however it's typed", async () => {
     app(record);
-    fireEvent.click(screen.getByRole("button", { name: "Forgot it? Use your recovery key" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Forgot it? Use your recovery key" }));
     await enter("Recovery key", "AAAA-BBBB");
     expect((await screen.findByRole("alert")).textContent).toBe("That recovery key doesn't open your vault.");
     await enter("Recovery key", recoveryKey.toLowerCase().replace(/-/g, " "));
@@ -74,14 +74,14 @@ describe("the unlock screen", () => {
     await enter("Vault password", password);
     await screen.findByText("your links", {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: /Lock/ }));
-    expect(screen.getByText("Your vault is locked")).toBeTruthy();
+    expect(await screen.findByText("Your vault is locked")).toBeTruthy();
     expect(screen.queryByText("your links")).toBeNull();
   });
 
   test("Sign out locks it before signing out", async () => {
     render(
       <VaultProvider>
-        <VaultGate record={record}>
+        <VaultGate record={record} userId="u1">
           <SignOutButton />
           <p>your links</p>
         </VaultGate>
@@ -89,13 +89,15 @@ describe("the unlock screen", () => {
     );
     await enter("Vault password", password);
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }, { timeout: 5000 }));
-    expect(screen.getByText("Your vault is locked")).toBeTruthy();
+    expect(await screen.findByText("Your vault is locked")).toBeTruthy();
   });
 
   test(`it locks itself after ${VAULT_IDLE_MINUTES} minutes without a click or key press`, async () => {
     // A pretend clock (only intervals and the date, so unlocking still runs).
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     app(record);
+    // Not kept on this device: only then does it lock itself.
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Keep it open on this device/ }));
     await enter("Vault password", password);
     await screen.findByText("your links", {}, { timeout: 5000 });
 
@@ -109,5 +111,14 @@ describe("the unlock screen", () => {
     // Then nothing for the whole idle time: locked.
     act(() => vi.advanceTimersByTime(VAULT_IDLE_MINUTES * 60_000 + 15_000));
     expect(screen.getByText("Your vault is locked")).toBeTruthy();
+  });
+
+  test("kept open on this device (the default), it doesn't lock itself after a while", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    app(record);
+    await enter("Vault password", password);
+    await screen.findByText("your links", {}, { timeout: 5000 });
+    act(() => vi.advanceTimersByTime(3 * VAULT_IDLE_MINUTES * 60_000));
+    expect(screen.getByText("your links")).toBeTruthy();
   });
 });

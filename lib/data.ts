@@ -18,7 +18,7 @@ import {
   type LinkSummary,
 } from "@/lib/linkQuery";
 import type { Folder, FolderColor, FolderIcon, Link, LinkDetails, LinkStatus } from "@/types/link";
-import type { LinkFields, LockedFolderRow, LockedLinkRow, VaultRecord } from "@/lib/vault";
+import type { LinkFields, LockedDetails, LockedFolderRow, LockedLinkRow, NewLockedLink, VaultRecord } from "@/lib/vault";
 
 // Every function takes the signed-in user's id and only touches that user's rows.
 // Updates and deletes match on id AND user_id, so a guessed id from someone
@@ -560,7 +560,8 @@ export async function getLinksWithoutImage(limit: number): Promise<{ id: string;
   return db
     .select({ id: links.id, userId: links.userId, url: links.url })
     .from(links)
-    .where(and(sql`${links.image} is null`, sql`${links.status} is distinct from 'broken'`, isNull(links.deletedAt)))
+    // Locked links (v2.6) are left alone: their address can't be visited.
+    .where(and(sql`${links.image} is null`, sql`${links.status} is distinct from 'broken'`, isNull(links.deletedAt), eq(links.locked, false)))
     .limit(limit);
 }
 
@@ -570,7 +571,8 @@ export async function getLinksToCheck(): Promise<
   return db
     .select({ id: links.id, userId: links.userId, url: links.url })
     .from(links)
-    .where(isNull(links.deletedAt));
+    // Locked links (v2.6) can't be checked: the server can't read their address.
+    .where(and(isNull(links.deletedAt), eq(links.locked, false)));
 }
 
 // True when someone other than this user already has the username.
@@ -620,6 +622,125 @@ export async function updateVaultPassword(userId: string, record: VaultRecord): 
     .where(and(eq(vaults.userId, userId), sql`${vaults.record}->>'byRecoveryKey' = ${record.byRecoveryKey}`))
     .returning({ userId: vaults.userId });
   return rows.length > 0;
+}
+
+export async function hasVault(userId: string): Promise<boolean> {
+  const rows = await db.select({ userId: vaults.userId }).from(vaults).where(eq(vaults.userId, userId)).limit(1);
+  return rows.length > 0;
+}
+
+// Everyday use with a vault (v2.6 step 5): the browser locks, these store.
+// Updates only touch rows that are already locked, so a readable row can't
+// be half-overwritten by locked text.
+
+export async function insertLockedLinks(userId: string, rows: NewLockedLink[]): Promise<number> {
+  if (rows.length === 0) return 0;
+  const inserted = await db
+    .insert(links)
+    .values(
+      rows.map((row) => ({
+        id: row.id,
+        userId,
+        url: row.url,
+        title: row.title,
+        note: row.note,
+        image: row.image,
+        tags: row.tags,
+        folderId: row.folderId,
+        createdAt: new Date(row.createdAt),
+        locked: true,
+      }))
+    )
+    // An id that's taken (saved twice) is skipped instead of failing all.
+    .onConflictDoNothing()
+    .returning({ id: links.id });
+  return inserted.length;
+}
+
+export async function updateLockedDetails(userId: string, id: string, details: LockedDetails) {
+  await db
+    .update(links)
+    .set({ title: details.title, note: details.note, tags: details.tags })
+    .where(and(ownLink(userId, id), eq(links.locked, true)));
+}
+
+export async function insertLockedFolder(
+  userId: string,
+  id: string,
+  name: string,
+  color: FolderColor,
+  parentId: string | null
+): Promise<Folder | null> {
+  const [row] = await db
+    .insert(folders)
+    .values({ id, userId, name, color, parentId, position: lastPosition(userId, parentId), locked: true })
+    .onConflictDoNothing()
+    .returning();
+  return row ? toFolder(row) : null;
+}
+
+export async function updateLockedFolderName(userId: string, id: string, name: string) {
+  await db.update(folders).set({ name }).where(and(ownFolder(userId, id), eq(folders.locked, true)));
+}
+
+// Turning a vault off (v2.6): the browser opens each locked row and sends it
+// back readable, a batch at a time; once none is left, the vault is deleted.
+
+export async function countLocked(userId: string): Promise<number> {
+  const [[{ count: linkCount }], [{ count: folderCount }]] = await db.batch([
+    db.select({ count: sql<number>`count(*)::int` }).from(links).where(and(eq(links.userId, userId), eq(links.locked, true))),
+    db.select({ count: sql<number>`count(*)::int` }).from(folders).where(and(eq(folders.userId, userId), eq(folders.locked, true))),
+  ]);
+  return linkCount + folderCount;
+}
+
+export async function getRowsToUnlock(
+  userId: string,
+  limit: number
+): Promise<{ links: LockedLinkRow[]; folders: LockedFolderRow[] }> {
+  const [linkRows, folderRows] = await db.batch([
+    db
+      .select({ id: links.id, url: links.url, title: links.title, note: links.note, image: links.image, tags: links.tags })
+      .from(links)
+      .where(and(eq(links.userId, userId), eq(links.locked, true)))
+      .orderBy(asc(links.id))
+      .limit(limit),
+    db
+      .select({ id: folders.id, name: folders.name })
+      .from(folders)
+      .where(and(eq(folders.userId, userId), eq(folders.locked, true)))
+      .orderBy(asc(folders.id))
+      .limit(limit),
+  ]);
+  return { links: linkRows.map((row) => ({ ...row, tags: [row.tags[0] ?? ""] as [string] })), folders: folderRows };
+}
+
+// Only rows of this user that are still locked; one batch, one transaction.
+export async function saveUnlockedRows(
+  userId: string,
+  openLinks: (LinkFields & { id: string })[],
+  openFolders: { id: string; name: string }[]
+) {
+  const updates = [
+    ...openLinks.map(({ id, url, title, note, image, tags }) =>
+      db
+        .update(links)
+        .set({ url, title, note, image, tags, locked: false })
+        .where(and(eq(links.id, id), eq(links.userId, userId), eq(links.locked, true)))
+    ),
+    ...openFolders.map(({ id, name }) =>
+      db
+        .update(folders)
+        .set({ name, locked: false })
+        .where(and(eq(folders.id, id), eq(folders.userId, userId), eq(folders.locked, true)))
+    ),
+  ];
+  if (updates.length === 0) return;
+  await db.batch(updates as [(typeof updates)[number], ...(typeof updates)[number][]]);
+}
+
+export async function deleteVault(userId: string) {
+  await db.delete(vaults).where(eq(vaults.userId, userId));
 }
 
 // Locking an account's links and folders, a batch at a time (v2.6 step 3).

@@ -22,6 +22,7 @@ vi.mock("@/app/actions", () => ({
   setFolderColor: vi.fn(),
   setFolderIcon: vi.fn(),
   removeLinks: vi.fn(),
+  restoreLinkByUrl: vi.fn(),
   restoreLinks: vi.fn(),
   restoreFolder: vi.fn(),
   deleteForever: vi.fn(),

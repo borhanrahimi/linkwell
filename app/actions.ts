@@ -37,6 +37,15 @@ import {
   insertVault,
   updateVaultPassword,
   countUnlocked,
+  countLocked,
+  deleteVault,
+  getRowsToUnlock as getRowsToUnlockFromDatabase,
+  saveUnlockedRows as saveUnlockedRowsToDatabase,
+  hasVault,
+  insertLockedFolder,
+  insertLockedLinks,
+  updateLockedDetails,
+  updateLockedFolderName,
   getRowsToLock as getRowsToLockFromDatabase,
   saveLockedRows as saveLockedRowsToDatabase,
 } from "@/lib/data";
@@ -45,6 +54,7 @@ import { fetchPageInfo } from "@/lib/fetchTitle";
 import { getUserId } from "@/lib/session";
 import { cleanDate, cleanDetails, cleanFolderName, cleanIds, cleanNewLink, IN_TRASH, normalizeUrl } from "@/lib/links";
 import { cleanBookmark, IMPORT_BATCH_SIZE } from "@/lib/bookmarks";
+import { isWebAddress, cleanTags, cleanText, NOTE_MAX_LENGTH, TITLE_MAX_LENGTH, URL_MAX_LENGTH } from "@/lib/links";
 import { childFolders, freeFolderName, isFolderColor, isFolderIcon, nameTakenIn, nextFolderColor, placeFolder, renamesMovingUp } from "@/lib/folders";
 import {
   MAX_FOLDERS,
@@ -58,6 +68,7 @@ import {
 } from "@/lib/limits";
 import { normalizeUsername, usernameError } from "@/lib/username";
 import {
+  cleanLockedDetails,
   cleanLockedFolder,
   cleanLockedLink,
   LOCK_BATCH_SIZE,
@@ -66,11 +77,15 @@ import {
   VAULT_CHANGED,
   VAULT_EXISTS,
   VAULT_INVALID,
+  VAULT_ON,
+  STILL_LOCKED,
   type LinkFields,
+  type NewLockedLink,
   type LockedFolderRow,
   type LockedLinkRow,
   type VaultRecord,
 } from "@/lib/vault";
+import type { LinkFields as OpenLinkFields } from "@/lib/vault";
 import type {
   Folder,
   FolderColor,
@@ -95,6 +110,10 @@ export async function saveLink(input: Link): Promise<Link | string> {
   const userId = await getUserId();
   if (await isTooFast(userId, "saveLink")) {
     return TOO_FAST;
+  }
+  // With a private vault, nothing readable is stored: saveLockedLink instead.
+  if (await hasVault(userId)) {
+    return VAULT_ON;
   }
   // Never trust what the browser sends: only an http(s) link, within the
   // length limits, with just the fields a new link may have.
@@ -208,6 +227,9 @@ export async function saveLinkDetails(
   input: LinkDetailsInput
 ): Promise<LinkDetails> {
   const userId = await getUserId();
+  if (await hasVault(userId)) {
+    throw new Error(VAULT_ON);
+  }
   const details = cleanDetails(input);
   await updateLinkDetails(userId, id, details);
   return details;
@@ -269,7 +291,7 @@ export async function importLinks(oldLinks: Link[]): Promise<Link[]> {
   if (!Array.isArray(oldLinks) || oldLinks.length > OLD_LINKS_MAX) {
     throw new Error("Too many links to import at once.");
   }
-  if (await isTooFast(userId, "importLinks")) {
+  if ((await isTooFast(userId, "importLinks")) || (await hasVault(userId))) {
     return [];
   }
   const [saved, trash] = await Promise.all([getLinkUrls(userId), getTrash(userId)]);
@@ -303,7 +325,8 @@ export async function checkAllLinks(): Promise<Link[] | string> {
   const links = await getLinks(userId);
 
   await Promise.all(
-    links.map(async (link) => {
+    // Locked links (v2.6) have no address the server can visit.
+    links.filter((link) => !link.locked).map(async (link) => {
       const status = await checkLink(link.url);
       await updateLinkStatus(userId, link.id, status);
     })
@@ -319,6 +342,9 @@ export async function importBookmarks(
   const userId = await getUserId();
   if (!Array.isArray(input) || input.length > IMPORT_BATCH_SIZE) {
     throw new Error("Too many bookmarks in one batch.");
+  }
+  if (await hasVault(userId)) {
+    return VAULT_ON;
   }
   if (await isTooFast(userId, "importBookmarks")) {
     return TOO_FAST;
@@ -373,6 +399,9 @@ function nameTaken(name: string, parent?: Folder) {
 // the top level.
 export async function createFolder(name: string, parentId: string | null = null): Promise<Folder | string> {
   const userId = await getUserId();
+  if (await hasVault(userId)) {
+    return VAULT_ON;
+  }
   const cleaned = cleanFolderName(name);
   if ("error" in cleaned) {
     return cleaned.error;
@@ -397,6 +426,9 @@ export async function renameFolder(
   name: string
 ): Promise<string | null> {
   const userId = await getUserId();
+  if (await hasVault(userId)) {
+    return VAULT_ON;
+  }
   const cleaned = cleanFolderName(name);
   if ("error" in cleaned) {
     return cleaned.error;
@@ -560,5 +592,205 @@ export async function saveLockedRows(input: { links: LockedLinkRow[]; folders: L
   }
   await saveLockedRowsToDatabase(userId, lockedLinks as LockedLinkRow[], lockedFolders as LockedFolderRow[]);
   return null;
+}
+
+// ---- Everyday use with a private vault (v2.6 step 5) ----
+// The browser checks and locks (lib/vaultActions.ts); these check what they
+// can (real ids, values that look locked, the limits, the user's own
+// folders) and store. Only for an account that has a vault.
+
+function cleanNewLockedLink(value: unknown, now: Date): NewLockedLink | null {
+  const link = cleanLockedLink(value);
+  if (!link) return null;
+  const input = value as Record<string, unknown>;
+  const createdAt = cleanDate(input.createdAt, now) ?? now.toISOString();
+  const folderId = typeof input.folderId === "string" ? input.folderId : null;
+  return { ...link, image: null, createdAt, folderId };
+}
+
+// Saves new locked links (one from the save box, or a batch from an import).
+// Folders that aren't the user's own are dropped; the link limit is kept.
+async function storeLockedLinks(userId: string, input: unknown[]): Promise<number | string> {
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  const now = new Date();
+  const cleaned = input.map((row) => cleanNewLockedLink(row, now));
+  if (cleaned.includes(null)) {
+    return VAULT_INVALID;
+  }
+  const [saved, own] = await Promise.all([countUserLinks(userId), getFolders(userId)]);
+  const room = MAX_LINKS - saved;
+  if (room <= 0) {
+    return TOO_MANY_LINKS;
+  }
+  const folderIds = new Set(own.map((folder) => folder.id));
+  const rows = (cleaned as NewLockedLink[])
+    .slice(0, room)
+    .map((row) => ({ ...row, folderId: row.folderId && folderIds.has(row.folderId) ? row.folderId : null }));
+  return insertLockedLinks(userId, rows);
+}
+
+export async function saveLockedLink(input: NewLockedLink): Promise<string | null> {
+  const userId = await getUserId();
+  if (await isTooFast(userId, "saveLink")) {
+    return TOO_FAST;
+  }
+  const result = await storeLockedLinks(userId, [input]);
+  return typeof result === "string" ? result : null;
+}
+
+export async function saveLockedLinks(input: NewLockedLink[]): Promise<number | string> {
+  const userId = await getUserId();
+  if (!Array.isArray(input) || input.length > IMPORT_BATCH_SIZE) {
+    return VAULT_INVALID;
+  }
+  if (await isTooFast(userId, "importBookmarks")) {
+    return TOO_FAST;
+  }
+  return storeLockedLinks(userId, input);
+}
+
+export async function saveLockedDetails(id: string, input: { title: string | null; note: string | null; tags: [string] }): Promise<string | null> {
+  const userId = await getUserId();
+  const details = cleanLockedDetails(input);
+  if (!details || cleanIds([id]).length !== 1) {
+    return VAULT_INVALID;
+  }
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  await updateLockedDetails(userId, id, details);
+  return null;
+}
+
+// The browser makes the id (the name is locked for that id) and checks the
+// name isn't taken; the server can't compare locked names.
+export async function createLockedFolder(id: string, name: string, parentId: string | null = null): Promise<Folder | string> {
+  const userId = await getUserId();
+  const folder = cleanLockedFolder({ id, name });
+  if (!folder) {
+    return VAULT_INVALID;
+  }
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  const existing = await getFolders(userId);
+  if (existing.length >= MAX_FOLDERS) {
+    return TOO_MANY_FOLDERS;
+  }
+  if (parentId !== null && !existing.some((f) => f.id === parentId)) {
+    return "That folder doesn't exist any more.";
+  }
+  return (
+    (await insertLockedFolder(userId, folder.id, folder.name, nextFolderColor(existing.length), parentId)) ??
+    VAULT_INVALID
+  );
+}
+
+export async function renameLockedFolder(id: string, name: string): Promise<string | null> {
+  const userId = await getUserId();
+  const folder = cleanLockedFolder({ id, name });
+  if (!folder) {
+    return VAULT_INVALID;
+  }
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  await updateLockedFolderName(userId, folder.id, folder.name);
+  return null;
+}
+
+// ---- Turning the private vault off (v2.6) ----
+// The browser opens every locked link and folder and sends it back readable,
+// a batch at a time (each checked like any readable link or folder), then
+// asks for the vault to be deleted, which only happens once nothing is locked.
+
+export async function getRowsToUnlock(): Promise<{ links: LockedLinkRow[]; folders: LockedFolderRow[]; remaining: number } | string> {
+  const userId = await getUserId();
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  const [rows, remaining] = await Promise.all([getRowsToUnlockFromDatabase(userId, LOCK_BATCH_SIZE), countLocked(userId)]);
+  return { ...rows, remaining };
+}
+
+// One readable link from the browser, checked like a newly saved one; null if it isn't.
+function cleanOpenLink(value: unknown): (OpenLinkFields & { id: string }) | null {
+  if (typeof value !== "object" || value === null) return null;
+  const row = value as Record<string, unknown>;
+  const url = typeof row.url === "string" ? row.url.trim() : "";
+  const image = row.image;
+  if (
+    cleanIds([row.id]).length !== 1 ||
+    !url ||
+    url.length > URL_MAX_LENGTH ||
+    !isWebAddress(url) ||
+    !(image === null || image === "" || (typeof image === "string" && image.startsWith("https://") && image.length <= URL_MAX_LENGTH))
+  ) {
+    return null;
+  }
+  return {
+    id: row.id as string,
+    url,
+    title: cleanText(row.title, TITLE_MAX_LENGTH) ?? null,
+    note: cleanText(row.note, NOTE_MAX_LENGTH) ?? null,
+    image: image as string | null,
+    tags: cleanTags(row.tags),
+  };
+}
+
+export async function saveUnlockedRows(input: { links: (OpenLinkFields & { id: string })[]; folders: { id: string; name: string }[] }): Promise<string | null> {
+  const userId = await getUserId();
+  if (await isTooFast(userId, "lockBatch")) {
+    return TOO_FAST;
+  }
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  const linkList: unknown[] = Array.isArray(input?.links) ? input.links : [];
+  const folderList: unknown[] = Array.isArray(input?.folders) ? input.folders : [];
+  if (linkList.length > LOCK_BATCH_SIZE || folderList.length > LOCK_BATCH_SIZE) {
+    return VAULT_INVALID;
+  }
+  const openLinks = linkList.map(cleanOpenLink);
+  const openFolders = folderList.map((value) => {
+    const row = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+    const name = cleanFolderName(row.name);
+    return cleanIds([row.id]).length === 1 && "name" in name ? { id: row.id as string, name: name.name } : null;
+  });
+  if (openLinks.includes(null) || openFolders.includes(null)) {
+    return VAULT_INVALID;
+  }
+  await saveUnlockedRowsToDatabase(
+    userId,
+    openLinks as (OpenLinkFields & { id: string })[],
+    openFolders as { id: string; name: string }[]
+  );
+  return null;
+}
+
+export async function turnOffVault(): Promise<string | null> {
+  const userId = await getUserId();
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  // Never while anything is locked: without the vault, it could never be opened again.
+  if ((await countLocked(userId)) > 0) {
+    return STILL_LOCKED;
+  }
+  await deleteVault(userId);
+  return null;
+}
+
+// Everything of a vault user, still locked, for the browser to open: export,
+// import (to skip links already saved) and the share page use it.
+export async function getMyLockedData(): Promise<{ links: Link[]; folders: Folder[]; trash: { links: Link[]; folders: Folder[] } } | string> {
+  const userId = await getUserId();
+  if (!(await hasVault(userId))) {
+    return NO_VAULT;
+  }
+  const [links, folders, trash] = await Promise.all([getLinks(userId), getFolders(userId), getTrash(userId)]);
+  return { links, folders, trash };
 }
 

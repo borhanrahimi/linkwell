@@ -8,6 +8,10 @@ vi.mock("@/app/actions", () => ({
   saveLink: vi.fn(async (link) => link),
   restoreLinkByUrl: vi.fn(async (url: string) => ({ id: "l1", url, createdAt: "2026-10-01T12:00:00.000Z" })),
   createFolder: vi.fn(async (name: string) => ({ id: "f9", name })),
+  // The rest of the actions (components/LinkActions.tsx imports them all).
+  ...Object.fromEntries(
+    ["checkAllLinks", "deleteFolder", "deleteForever", "emptyTrash", "importLinks", "markLinksRead", "moveFolder", "moveLinksToFolder", "moveToFolder", "removeLink", "removeLinks", "renameFolder", "restoreFolder", "restoreLinks", "saveLinkDetails", "saveReadStatus", "setFolderColor", "setFolderIcon", "setFolderPinned", "setReadDates"].map((name) => [name, vi.fn()]),
+  ),
 }));
 
 afterEach(() => {

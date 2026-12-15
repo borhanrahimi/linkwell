@@ -19,6 +19,11 @@ import {
   lockedMaxLength,
   unlockFolderName,
   unlockLinkFields,
+  cleanLockedDetails,
+  lockDetails,
+  lockNewLink,
+  unlockFolder,
+  unlockLink,
   setNewPassword,
   unlockText,
   unlockVault,
@@ -300,5 +305,44 @@ describe("locking a whole link or folder", () => {
     }
     expect(cleanLockedFolder({ id, name: "Taxes" })).toBeNull();
     expect(cleanLockedFolder({ id: "x", name: locked.url })).toBeNull();
+  });
+});
+
+describe("the app's links and folders, locked and opened", () => {
+  const id = "5f0c6c1e-1b1a-4c3e-9a7e-2d3b4c5d6e7f";
+
+  test("a new link locks for the server and opens back as the same Link", async () => {
+    const { key } = await createVault(password, fast);
+    const link = { id, url, title: "A page", tags: ["a", "b"], createdAt: "2026-12-15T10:00:00.000Z", folderId: "f1" };
+    const locked = await lockNewLink(key, link);
+    expect(locked).toMatchObject({ id, createdAt: link.createdAt, folderId: "f1", image: null, note: null });
+    expect(JSON.stringify(locked)).not.toMatch(/example|A page/);
+    // As the server sends it back (toLink: null becomes undefined, locked: true).
+    const fromServer = { id, url: locked.url, title: locked.title!, tags: locked.tags, createdAt: link.createdAt, folderId: "f1", locked: true as const };
+    expect(await unlockLink(key, fromServer)).toEqual(link);
+  });
+
+  test("rows that aren't locked come back untouched", async () => {
+    const { key } = await createVault(password, fast);
+    const plain = { id, url, createdAt: "2026-12-15T10:00:00.000Z" };
+    expect(await unlockLink(key, plain)).toBe(plain);
+    const folder = { id, name: "v1.2.3" };
+    expect(await unlockFolder(key, folder)).toBe(folder);
+  });
+
+  test("a locked folder opens with its name", async () => {
+    const { key } = await createVault(password, fast);
+    const folder = { id, name: await lockFolderName(key, id, "Taxes"), locked: true as const, color: "red" as const };
+    expect(await unlockFolder(key, folder)).toEqual({ id, name: "Taxes", color: "red" });
+  });
+
+  test("edited details lock, pass the server's check, and open with the link", async () => {
+    const { key } = await createVault(password, fast);
+    const original = await lockNewLink(key, { id, url, createdAt: "2026-12-15T10:00:00.000Z" });
+    const details = await lockDetails(key, id, { title: "New title", note: "Why I saved it", tags: ["x"] });
+    expect(cleanLockedDetails({ ...details, extra: 1 })).toEqual(details);
+    expect(cleanLockedDetails({ ...details, note: "readable" })).toBeNull();
+    const opened = await unlockLink(key, { id, url: original.url, createdAt: "2026-12-15T10:00:00.000Z", ...details, title: details.title!, note: details.note!, locked: true });
+    expect(opened).toMatchObject({ url, title: "New title", note: "Why I saved it", tags: ["x"] });
   });
 });

@@ -3,7 +3,10 @@
 import { useState } from "react";
 import NextLink from "next/link";
 import { importBookmarks } from "@/app/actions";
+import { useOpenVault, VaultLink } from "@/components/VaultGate";
 import { IMPORT_BATCH_SIZE, parseBookmarksHtml } from "@/lib/bookmarks";
+import type { VaultRecord } from "@/lib/vault";
+import { importIntoVault } from "@/lib/vaultTasks";
 import type { ImportedBookmark } from "@/types/link";
 
 // Bookmarks files are rarely more than a few MB; anything much bigger is
@@ -16,8 +19,11 @@ type Step =
   | { name: "importing"; done: number; total: number }
   | { name: "finished"; added: number; skipped: number; error?: string };
 
-export default function ImportBookmarks() {
+// With a private vault (v2.6), the links are locked here before they're sent
+// (importIntoVault), so the vault has to be open.
+export default function ImportBookmarks({ vault }: { vault?: { record: VaultRecord; userId: string } }) {
   const [step, setStep] = useState<Step>({ name: "choose" });
+  const { key, checking } = useOpenVault(vault?.record ?? null, vault?.userId ?? "");
 
   async function readFile(file: File | undefined) {
     if (!file) return;
@@ -34,6 +40,17 @@ export default function ImportBookmarks() {
   }
 
   async function startImport(bookmarks: ImportedBookmark[]) {
+    if (vault) {
+      if (!key) return;
+      setStep({ name: "importing", done: 0, total: bookmarks.length });
+      try {
+        const result = await importIntoVault(key, bookmarks, (done, total) => setStep({ name: "importing", done, total }));
+        setStep({ name: "finished", ...result });
+      } catch {
+        setStep({ name: "finished", added: 0, skipped: 0, error: "Something went wrong, so the import stopped. Try again: links that are already saved will be skipped." });
+      }
+      return;
+    }
     let added = 0;
     let skipped = 0;
     // Send the links in small batches, one after another, and show progress.
@@ -104,6 +121,16 @@ export default function ImportBookmarks() {
         <NextLink href="/" className="btn-primary mt-3 inline-block">
           Go to my links
         </NextLink>
+      </div>
+    );
+  }
+
+  if (vault && !key) {
+    return checking ? null : (
+      <div className="mt-3">
+        <p className="text-sm text-muted">
+          Your vault is locked: <VaultLink /> to import into it.
+        </p>
       </div>
     );
   }

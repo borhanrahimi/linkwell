@@ -28,6 +28,15 @@ export default async function PrivacyPage() {
           marked them as read, when you saved them, and whether they still worked the last time they were checked.
         </li>
         <li>
+          <strong>Your private vault, if you turn it on.</strong> Your links&apos; addresses, titles, tags, notes and
+          preview pictures, and your folders&apos; names, are locked in your own browser with your vault password before
+          they&apos;re sent, so Linkwell only ever stores scrambled text it can&apos;t read. It also stores your vault
+          key, itself locked with your vault password and with your recovery key, but never the password or the
+          recovery key: nobody at Linkwell can open your vault, or reset its password. Still readable are your account
+          details, how many links and folders you have, which folder each is in, dates, read status, and folder colors
+          and icons.
+        </li>
+        <li>
           <strong>Sign-in sessions.</strong> While you&apos;re signed in, a session records when it started, the IP
           address and the type of browser, so it can be ended and protected. Sessions end when you sign out or after a
           while.
@@ -43,7 +52,8 @@ export default async function PrivacyPage() {
         <li>Shows your links to you, and only to you.</li>
         <li>
           Visits the pages you save from its own server: once to read a page&apos;s title and preview picture, and once
-          a day to check that your links still work.
+          a day to check that your links still work. With a private vault on, it can&apos;t: your links aren&apos;t
+          visited or checked.
         </li>
         <li>Nothing else. There&apos;s no advertising, no selling of data, and no tracking or analytics.</li>
       </ul>
@@ -65,7 +75,8 @@ export default async function PrivacyPage() {
       <h2>Cookies</h2>
       <p>
         Linkwell uses one kind of cookie: the one that keeps you signed in. There are no advertising or tracking
-        cookies.
+        cookies. Your browser also remembers a few settings on your device (like your last folder), and, if you choose
+        &ldquo;Keep it open on this device&rdquo;, your private vault&apos;s key, until you press Lock or sign out.
       </p>
 
       <h2>Your choices</h2>
@@ -73,6 +84,10 @@ export default async function PrivacyPage() {
         <li>
           <strong>Take your links with you:</strong> the account page downloads all your links and folders as a
           bookmarks file.
+        </li>
+        <li>
+          <strong>Lock your links:</strong> turn on a private vault on the account page, and turn it off there again
+          whenever you like. Turning it off stores your links readable again, like before.
         </li>
         <li>
           <strong>Delete everything:</strong> deleting your account on the account page removes your account, links,

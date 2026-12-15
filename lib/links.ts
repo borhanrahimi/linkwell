@@ -268,6 +268,7 @@ export function toLink(row: LinkRow): Link {
     image: row.image || undefined,
     cameFromFolderId: row.cameFromFolderId ?? undefined,
     deletedAt: row.deletedAt?.toISOString(),
+    ...(row.locked && { locked: true as const }),
   };
 }
 
@@ -282,6 +283,7 @@ export function toFolder(row: FolderRow): Folder {
     position: row.position,
     cameFromFolderId: row.cameFromFolderId ?? undefined,
     deletedAt: row.deletedAt?.toISOString(),
+    ...(row.locked && { locked: true as const }),
   };
 }
 

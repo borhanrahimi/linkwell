@@ -10,6 +10,7 @@ import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import ImportBookmarks from "@/components/ImportBookmarks";
 import PrivateVault from "@/components/PrivateVault";
+import VaultExport from "@/components/VaultExport";
 import UsernameForm from "@/components/UsernameForm";
 import { auth } from "@/lib/auth";
 import { countUnlocked, getVault } from "@/lib/data";
@@ -67,10 +68,15 @@ export default async function AccountPage() {
                 Download all your links and folders as a bookmarks file. Every browser and most bookmark apps can
                 import it.
               </p>
-              {/* A plain <a>, not <Link>: this downloads a file instead of opening a page. */}
-              <a href="/api/export" download className="btn-secondary mt-3 inline-block">
-                Download bookmarks file
-              </a>
+              {vault ? (
+                // Locked links (v2.6): the file is made in the browser.
+                <VaultExport record={vault} userId={user.id} />
+              ) : (
+                // A plain <a>, not <Link>: this downloads a file instead of opening a page.
+                <a href="/api/export" download className="btn-secondary mt-3 inline-block">
+                  Download bookmarks file
+                </a>
+              )}
             </div>
 
             <div className="mt-6 border-t border-line pt-6">
@@ -79,11 +85,11 @@ export default async function AccountPage() {
                 Bring in links from your browser or another bookmark app: export your bookmarks there as a file,
                 then choose it here. Their folders become Linkwell folders.
               </p>
-              <ImportBookmarks />
+              <ImportBookmarks vault={vault ? { record: vault, userId: user.id } : undefined} />
             </div>
 
-            <div className="mt-6 border-t border-line pt-6">
-              <PrivateVault hasVault={vault !== null} unlocked={unlocked} />
+            <div id="private-vault" className="mt-6 scroll-mt-4 border-t border-line pt-6">
+              <PrivateVault record={vault} userId={user.id} unlocked={unlocked} />
             </div>
 
             <div className="mt-6 border-t border-line pt-6">

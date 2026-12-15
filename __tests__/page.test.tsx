@@ -31,6 +31,7 @@ vi.mock("@/app/actions", () => ({
   })),
   saveReadStatus: vi.fn(async () => {}),
   removeLinks: vi.fn(async () => {}),
+  restoreLinkByUrl: vi.fn(),
   restoreLinks: vi.fn(async () => []),
   restoreFolder: vi.fn(async (id: string) => ({ id, name: "Restored" })),
   deleteForever: vi.fn(async () => {}),

@@ -100,6 +100,9 @@ export function makeDemoActions(folders: Folder[] = DEMO_FOLDERS): LinkActions {
     async restoreLinks() {
       return [];
     },
+    async restoreLinkByUrl() {
+      return "That link isn't in your Trash any more.";
+    },
     async restoreFolder(id) {
       const folder = trashed.get(id);
       if (!folder) return "That folder isn't in your Trash any more.";

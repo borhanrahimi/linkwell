@@ -17,6 +17,9 @@ export type Link = {
   cameFromFolderId?: string;
   // When it went to the Trash (only links in the Trash have one).
   deletedAt?: string;
+  // Private vault (v2.6): url, title, note, image and tags are locked text
+  // that only the owner's browser can open (lib/vault.ts, unlockLink).
+  locked?: true;
 };
 
 // The palette in lib/folders.ts (FOLDER_COLORS).
@@ -42,6 +45,8 @@ export type Folder = {
   position?: number;
   // When it went to the Trash (only folders in the Trash have one).
   deletedAt?: string;
+  // Private vault (v2.6): the name is locked text (lib/vault.ts, unlockFolder).
+  locked?: true;
 };
 // What the Edit form sends: the raw text from its three boxes.
 export type LinkDetailsInput = {

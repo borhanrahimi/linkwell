@@ -2,8 +2,9 @@ import { headers } from "next/headers";
 import NextLink from "next/link";
 import ShareForm from "@/components/ShareForm";
 import SignInButton from "@/components/SignInButton";
+import VaultShare from "@/components/VaultShare";
 import { auth } from "@/lib/auth";
-import { getFolders } from "@/lib/data";
+import { getFolders, getLinks, getTrash, getVault } from "@/lib/data";
 import { findSharedUrl, firstValue, shareAddress } from "@/lib/share";
 
 // The one place every "save from anywhere" tool sends links to:
@@ -14,6 +15,7 @@ export default async function SharePage({ searchParams }: PageProps<"/share">) {
   const url = findSharedUrl(params.url, params.text);
   const title = firstValue(params.title)?.trim() ?? "";
   const session = await auth.api.getSession({ headers: await headers() });
+  const vault = session && url ? await getVault(session.user.id) : null;
 
   return (
     <main className="min-h-screen p-8">
@@ -33,6 +35,17 @@ export default async function SharePage({ searchParams }: PageProps<"/share">) {
             </p>
             <SignInButton callbackURL={shareAddress(url, title)} />
           </>
+        ) : vault ? (
+          // A private vault (v2.6): opened, and the link locked, in the browser.
+          <VaultShare
+            record={vault}
+            userId={session.user.id}
+            url={url}
+            title={title}
+            links={await getLinks(session.user.id)}
+            folders={await getFolders(session.user.id)}
+            trash={await getTrash(session.user.id)}
+          />
         ) : (
           <ShareForm url={url} title={title} initialFolders={await getFolders(session.user.id)} />
         )}
